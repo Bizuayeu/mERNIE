@@ -4,11 +4,28 @@
 
 **mERNIE** ("Marnie") is an experiment: give [ERNIE-5.5-Flash-Preview](https://huggingface.co/baidu/ERNIE-5.5-Flash-Preview) a memory that is held as activations, not as text in the context, without training and without new parameters.
 
-The model reads a memory text once, and the values of its six sparse-attention layers (MLA-DSA) at that pass are saved. During a conversation, a second attention in each of those layers reads only that saved memory, with the layer's own weights, and its output is added to the original attention's.
+The model reads a memory text once. The values of its six sparse-attention layers (MLA-DSA) at that pass are saved to a file. During a conversation, a second attention in each of those layers reads only that file, with the layer's own weights, and its output is added to the original attention's. The memory is not in the context, so a long conversation cannot push it out.
+
+Whether this helps is not known yet. Two measurements decide:
+
+1. **Dilution.** Does the plain model lose a memory placed in its system block as the context grows? If it does not, there is nothing to fix and the branch is not built.
+2. **Effect.** At long context, does the memory branch score a better NLL on the memory's facts than the same memory as a normal prefix, without moving the output on unrelated prompts (KL)?
 
 ## Status
 
-Nothing is released yet. Work in progress is on the [`dev`](https://github.com/Bizuayeu/mERNIE/tree/dev) branch. This branch receives deliverables once they are measured to work.
+This is the `dev` branch: work in progress. `main` holds finished deliverables only.
+
+| Step | State |
+|---|---|
+| Serve ERNIE on two GB10 systems | Done upstream in [TensorFold](https://github.com/ashhart/TensorFold) (see its ERNIE 5.5 CUDA recipe) |
+| `prompt_logprobs` for ERNIE in TensorFold | Implemented; a pull request to TensorFold is being prepared. Needed to read NLL for measurement 1 |
+| Measurement 1 (dilution) | In progress |
+| Capture, branch, measurement 2, memory operations | Not started; only after measurement 1 shows dilution |
+
+## Setup it targets
+
+- Weights: [ERNIE-5.5-Flash-Preview-TFQ6-Uniform4-A8](https://huggingface.co/Bizuayeu/ERNIE-5.5-Flash-Preview-TFQ6-Uniform4-A8). A memory file belongs to the weights it was captured with.
+- Engine: TensorFold, two GB10 systems at TP=2.
 
 ## License
 
