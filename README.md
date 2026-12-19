@@ -20,7 +20,7 @@ Development takes place on `dev`. `main` holds finished deliverables only.
 | Serve ERNIE on two GB10 systems | Done upstream in [TensorFold](https://github.com/ashhart/TensorFold) (see its ERNIE 5.5 CUDA recipe) |
 | `prompt_logprobs` for ERNIE in TensorFold | Implemented upstream |
 | Measurement 1 (dilution) | Run internally. Results remain private |
-| Activation capture and memory branch | Implemented in an experimental TensorFold fork |
+| Activation capture and memory branch | Implemented in an experimental TensorFold fork (not published) |
 | Measurement 2 (effect) | Run internally. Results remain private |
 | [Memory tools](docs/memory-tools.md) | GPU-independent components implemented in [mem/](mem/). Engine loading and evaluation of the tools are pending |
 

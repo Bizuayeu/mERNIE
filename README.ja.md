@@ -20,7 +20,7 @@
 | GB10 2 台で ERNIE を配信する | [TensorFold](https://github.com/ashhart/TensorFold) の上流で済み（ERNIE 5.5 の CUDA の recipe） |
 | TensorFold の ERNIE に `prompt_logprobs` を足す | 上流で実装済み |
 | 測定 1（薄まり） | 内部で実施。結果は非公開 |
-| 活性の取得と記憶の枝 | TensorFold の実験用フォークで実装済み |
+| 活性の取得と記憶の枝 | TensorFold の実験用フォークで実装済み（フォークは公開していない） |
 | 測定 2（効果） | 内部で実施。結果は非公開 |
 | [記憶の操作](docs/memory-tools.md) | GPU が要らない部分を [mem/](mem/) に実装済み。エンジンへの載せ込みと道具の評価はこれから |
 
