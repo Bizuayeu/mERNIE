@@ -1,0 +1,149 @@
+"""Append-only memory records. Each record ends in one LF, offsets count bytes."""
+from dataclasses import dataclass
+from hashlib import sha256
+from typing import Iterable, Iterator, NamedTuple, Sequence
+
+SEP = "｜"
+
+
+def field(value: str) -> str:
+    if not isinstance(value, str) or not value.strip() or SEP in value or value.splitlines() != [value]:
+        raise ValueError("expected one non-empty field without line breaks or ｜")
+    return value
+
+
+def encode(*fields: str) -> bytes:
+    return (SEP.join(fields) + "\n").encode("utf-8")
+
+
+def decode(row: bytes) -> list[str]:
+    return row.decode("utf-8").removesuffix("\n").split(SEP)
+
+
+class Fact(NamedTuple):
+    subject: str
+    content: str
+    date: str
+    author: str
+
+
+class Episode(NamedTuple):
+    date: str
+    partner: str
+    emotion: str
+    event: str
+    detail: str
+
+
+class Word(NamedTuple):
+    name: str
+    key: str
+    former: str
+
+
+def parse(kind: str, body: str) -> Fact | Episode | Word:
+    shape = {"事実": Fact, "エピソード": Episode, "単語帳": Word}.get(kind)
+    if shape is None:
+        raise ValueError(f"unknown memory kind {kind!r}")
+    parts = body.split(SEP)
+    if len(parts) != len(shape._fields):
+        raise ValueError(f"{kind} requires {len(shape._fields)} fields separated by ｜")
+    required = parts[:-1] if shape is Word and not parts[-1] else parts
+    for part in required:
+        field(part)
+    return shape(*parts)
+
+
+@dataclass(frozen=True)
+class Line:
+    kind: str
+    text: str
+    replace: int | None = None
+
+    def record(self, at: str) -> bytes:
+        slot = "+" if self.replace is None else str(self.replace)
+        return encode(at, self.kind, slot, self.text)
+
+    @property
+    def condition(self) -> str:
+        before, marker, _ = self.text.partition("の時は")
+        return before + marker if marker else ""
+
+
+def current_lines(rows: Iterable[bytes]) -> list[Line]:
+    lines = []
+    for row in rows:
+        _, kind, slot, text = decode(row)
+        line = Line(kind, text)
+        if slot == "+":
+            lines.append(line)
+        else:
+            index = int(slot)
+            if not 0 <= index < len(lines) or kind != "思考方式" or lines[index].kind != kind:
+                raise ValueError("invalid replacement slot")
+            lines[index] = line
+    return lines
+
+
+class Glossary:
+    """Keep old lookup names, but prefill only the current names."""
+
+    def __init__(self, rows: Iterable[bytes]):
+        self.keys: dict[str, str] = {}
+        active: dict[str, str] = {}
+        for row in rows:
+            _, name, key, former = decode(row)
+            if former:
+                self.keys[former] = key
+                active.pop(former, None)
+            self.keys[name] = key
+            active[name] = key
+        # cc-defer: No term limit until memory nears capacity or Stage 6 shows
+        # glossary entries weakening personality.
+        self.names = tuple(active)
+
+    def key(self, name: str) -> str:
+        return self.keys.get(name, name)
+
+
+class Index(NamedTuple):
+    key: str
+    log: str
+    offset: int
+    start: str
+
+    def record(self) -> bytes:
+        return encode(self.key, f"{self.log}@{self.offset}", self.start)
+
+    @classmethod
+    def from_row(cls, row: bytes) -> "Index":
+        key, location, start = decode(row)
+        log, offset = location.split("@")
+        if log not in ("facts", "episodes") or not offset.isdecimal():
+            raise ValueError("invalid index location")
+        return cls(key, log, int(offset), start)
+
+
+def _matches(rows: Sequence[bytes], log: str, key: str, glossary: Glossary) -> Iterator[Index]:
+    for row in reversed(rows):
+        entry = Index.from_row(row)
+        # Older records may have been indexed by name before its first rename.
+        if entry.log == log and (entry.key == key or glossary.key(entry.key) == key):
+            yield entry
+
+
+def read_first(rows: Sequence[bytes], key: str, glossary: Glossary) -> Index | None:
+    return next(_matches(rows, "facts", key, glossary), None)
+
+
+def read_all(rows: Sequence[bytes], key: str, glossary: Glossary) -> Iterator[Index]:
+    return _matches(rows, "episodes", key, glossary)
+
+
+def compose_memory(lines: Sequence[Line], glossary: Glossary) -> str:
+    texts = [line.text for kind in ("性格", "思考方式") for line in lines if line.kind == kind]
+    return "\n".join([*texts, *glossary.names])
+
+
+def memory_version(text: str) -> str:
+    return sha256(text.encode("utf-8")).hexdigest()

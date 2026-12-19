@@ -1,0 +1,1 @@
+"""mERNIE memory operations."""
