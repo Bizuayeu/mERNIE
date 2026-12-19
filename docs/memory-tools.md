@@ -1,0 +1,82 @@
+# mERNIE memory tools
+
+The local MCP server can record memories and retrieve facts and episodes immediately. Personality, thinking rules and glossary names also supply the text for a future activation snapshot. The engine loader is still pending. In the planned v0 integration, changes to that snapshot take effect at the next startup. Compaction alone will not reload it.
+
+## Run the server
+
+From the repository root, run `python -B -m mem.mcp_server` with an MCP stdio client. The server uses the Python standard library. [mem/prompt.md](../mem/prompt.md) is the canonical startup prompt. [mem/opencode.py](../mem/opencode.py) generates the MCP settings and instruction paths for OpenCode.
+
+OpenCode may send the first message before the MCP connection is ready. If the tools are missing, check the connection and repeat the request once the server is connected. Check the logs before repeating a write whose outcome is uncertain.
+
+## Arguments and results
+
+Each call takes a JSON object. All listed keys are required, use ASCII spelling and take nonblank strings. Extra keys are rejected. Use the full-width separator `｜` between fields. Fields cannot contain that separator or a line break. Only the former-name field can be empty.
+
+### `mem_write`
+
+| `layer` (enum) | `body` format | Example |
+|---|---|---|
+| `性格` | One sentence about behavior | `短く答える` |
+| `思考方式` | A condition followed by an action | `雨の時は予定を確認する` |
+| `単語帳` | `言葉｜指す先｜旧名` | `青葉｜庭｜若葉` |
+| `事実` | `対象｜内容｜日付｜誰が` | `青葉｜水曜に開く｜2025-05-01｜係` |
+| `エピソード` | `日付｜相手｜情動1〜3｜出来事｜詳細` | `2025-05-01｜花子｜喜び2｜開花｜水やりが効いた` |
+
+For a new term without a former name, keep the trailing separator, as in `若葉｜庭｜`. For a rename, keep the same target key. A successful write returns `記録しました。` in the MCP text content. Invalid arguments return `isError: true` with a reason and leave the records unchanged.
+
+### `mem_recall`
+
+The only argument, `word`, is a name, former name or index key. To try a lookup, first call `mem_write` with each of the following argument objects in order.
+
+```json
+{"layer":"単語帳","body":"青葉｜庭｜若葉"}
+```
+
+```json
+{"layer":"事実","body":"青葉｜水曜に開く｜2025-05-01｜係"}
+```
+
+Call `mem_recall` with the former name.
+
+```json
+{"word":"若葉"}
+```
+
+In a fresh store the MCP text content contains this JSON.
+
+```json
+{"fact":"青葉｜水曜に開く｜2025-05-01｜係","episodes":[]}
+```
+
+The glossary maps both names to the same key. Unlisted names serve as their own keys. Facts are indexed by subject and episodes by partner. Lookup also checks older index keys against the current glossary, so a name recorded before a rename can still match.
+
+Read the index from the bottom up. Return the first matching fact and every matching episode, newest first. Append order determines the current fact even when the dates in the bodies differ. A miss returns `{"fact":null,"episodes":[]}`. Every successful lookup, including a miss, records the query time.
+
+## Storage and recovery
+
+`MERNIE_HOME` defaults to `~/.mernie` when unset, empty or blank. To change it, set an absolute directory outside the repository. Treat it as private conversation data. Only one writer can hold `writer.lock` per directory. A second writer stops with an error. Closing the process releases the OS lock.
+
+The following UTF-8 logs are append-only. Each row ends with one LF. Times default to UTC in ISO 8601 format. The date in a body is supplied by the caller.
+
+| File | Fields in order |
+|---|---|
+| `notes.log` | `time｜layer｜slot｜sentence` for personality and thinking rules |
+| `words.log` | `time｜name｜key｜former name` |
+| `facts.log` | `time｜subject｜content｜date｜author` |
+| `episodes.log` | `time｜date｜partner｜emotion｜event｜detail` |
+| `index.log` | `key｜log@byte_offset｜start_time` where the location is `facts@…` or `episodes@…` |
+| `recalls.log` | `time｜word` |
+| `applied.log` | `version｜time` for each successful engine load |
+| `decisions.log` | `first_note_index｜slot｜…` with one slot per consecutive note in the batch |
+
+Offsets and indices start at zero. The writer flushes the body before appending its index entry. An interruption between those writes leaves a complete body that recall cannot reach. If a nonempty log lacks a final LF, the store refuses to append to that tail. Preserve the files and inspect the incomplete record before recovery. Changing earlier bytes can invalidate later offsets.
+
+## Resolving notes and loading a version
+
+1. MCP writes notes as additions (`+`). At startup, `apply` replays previous decisions and processes new notes in order. A numeric slot replaces the thinking rule at that position in the current list, including personality entries when counting positions. The new sentence occupies only the old position.
+2. Compare the condition through the first `の時は` with earlier current conditions. Choose the highest similarity at or above the threshold. The earliest position wins ties. Without a condition, a similarity measure or a threshold, keep the addition. The threshold is the lowest same-situation score only when it strictly exceeds every different-situation score.
+3. Append the batch to `decisions.log` once all comparisons succeed. These decisions survive restarts, including additions made without a measure. A later load failure or capacity error leaves them in effect.
+4. Join personality sentences, thinking rules and current glossary names in that order with LF and no final newline. Hash the UTF-8 text with SHA-256. Empty text or a match with the last successful version skips the engine entirely.
+5. For a changed version, ask the engine for the prefill token count. If it exceeds the engine limit, return the reason and keep the full text. Otherwise load once and append to `applied.log` only on success. A failed load can be retried.
+
+`apply` is a Python operation, separate from the two MCP tools. The optional OpenCode reinjection mode writes a derived `reinject.md` containing current personality and thinking rules for use as text instructions.
