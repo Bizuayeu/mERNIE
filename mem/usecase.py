@@ -4,8 +4,8 @@ from datetime import datetime, timezone
 from typing import Protocol, Sequence
 
 from .domain import (
-    Fact, Glossary, Index, Line, SEP, Word, compose_memory, current_lines,
-    decode, encode, field, memory_version, parse, read_all, read_first,
+    Fact, Glossary, Index, Line, SEP, Word, compose_memory, decode, encode,
+    field, memory_version, parse, read_all, read_first, resolve_lines,
 )
 
 
@@ -42,15 +42,27 @@ def _timestamp(at: str | None = None) -> str:
     return datetime.now(timezone.utc).isoformat() if at is None else field(at)
 
 
-def _replacement(store: Store, condition: str, similarity: Similarity, threshold: float) -> int | None:
+def _replacement(lines: Sequence[Line], condition: str, similarity: Similarity, threshold: float) -> int | None:
     best = None
-    for i, old in enumerate(current_lines(store.rows("notes"))):
+    for i, old in enumerate(lines):
         if old.kind != "思考方式" or not old.condition:
             continue
         score = similarity.score(condition, old.condition)
         if score >= threshold and (best is None or score > best[0]):
             best = score, i
     return None if best is None else best[1]
+
+
+def _resolve(store: Store, similarity: Similarity | None, threshold: float | None) -> list[Line]:
+    def choose(lines: Sequence[Line], condition: str) -> int | None:
+        if similarity is None or threshold is None:
+            return None
+        return _replacement(lines, condition, similarity, threshold)
+
+    lines, record = resolve_lines(store.rows("notes"), store.rows("decisions"), choose)
+    if record is not None:
+        store.append("decisions", record)
+    return lines
 
 
 def write(store: Store, kind: str, body: str, *, at: str | None = None,
@@ -61,7 +73,8 @@ def write(store: Store, kind: str, body: str, *, at: str | None = None,
     if kind in ("性格", "思考方式"):
         line = Line(kind, field(body))
         if kind == "思考方式" and line.condition and similarity is not None and threshold is not None:
-            slot = _replacement(store, line.condition, similarity, threshold)
+            # An immediate replacement needs its preceding slots to stay fixed.
+            slot = _replacement(_resolve(store, None, None), line.condition, similarity, threshold)
             line = Line(kind, body, slot)
         store.append("notes", line.record(start))
         return
@@ -107,8 +120,10 @@ class ApplyResult:
     reason: str | None = None
 
 
-def apply(store: Store, engine: Engine) -> ApplyResult:
-    text = compose_memory(current_lines(store.rows("notes")), Glossary(store.rows("words")))
+def apply(store: Store, engine: Engine, *, similarity: Similarity | None = None,
+          threshold: float | None = None) -> ApplyResult:
+    lines = _resolve(store, similarity, threshold)
+    text = compose_memory(lines, Glossary(store.rows("words")))
     if not text:
         return ApplyResult()
     version = memory_version(text)

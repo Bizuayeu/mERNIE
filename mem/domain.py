@@ -1,7 +1,8 @@
 """Append-only memory records. Each record ends in one LF, offsets count bytes."""
 from dataclasses import dataclass
 from hashlib import sha256
-from typing import Iterable, Iterator, NamedTuple, Sequence
+from math import isfinite
+from typing import Callable, Iterable, Iterator, NamedTuple, Sequence
 
 SEP = "｜"
 LAYERS = ("性格", "思考方式", "単語帳", "事実", "エピソード")
@@ -71,11 +72,41 @@ class Line:
         return before + marker if marker else ""
 
 
-def current_lines(rows: Iterable[bytes]) -> list[Line]:
-    lines = []
-    for row in rows:
+def choose_threshold(same: Sequence[float], different: Sequence[float]) -> float | None:
+    if not same or not different or not all(map(isfinite, same)) or not all(map(isfinite, different)):
+        return None
+    minimum = min(same)
+    return minimum if minimum > max(different) else None
+
+
+def resolve_lines(
+    rows: Sequence[bytes], decisions: Iterable[bytes],
+    choose: Callable[[Sequence[Line], str], int | None] | None = None,
+) -> tuple[list[Line], bytes | None]:
+    """Replay frozen slots, then resolve each new note against the current prefix.
+
+    One decision record covers a contiguous batch: first raw note index, then
+    one + or target slot per note. Replacements occupy no new slot.
+    """
+    slots: list[str] = []
+    for record in decisions:
+        first, *batch = decode(record)
+        if int(first) != len(slots) or not batch or len(slots) + len(batch) > len(rows):
+            raise ValueError("decisions out of sync with notes")
+        slots.extend(batch)
+    frozen = len(slots)
+    lines: list[Line] = []
+    for i, row in enumerate(rows):
         _, kind, slot, text = decode(row)
         line = Line(kind, text)
+        if i < frozen:
+            slot = slots[i]
+        else:
+            if choose and slot == "+" and kind == "思考方式" and line.condition:
+                match = choose(lines, line.condition)
+                if match is not None:
+                    slot = str(match)
+            slots.append(slot)
         if slot == "+":
             lines.append(line)
         else:
@@ -83,7 +114,12 @@ def current_lines(rows: Iterable[bytes]) -> list[Line]:
             if not 0 <= index < len(lines) or kind != "思考方式" or lines[index].kind != kind:
                 raise ValueError("invalid replacement slot")
             lines[index] = line
-    return lines
+    pending = encode(str(frozen), *slots[frozen:]) if frozen < len(slots) else None
+    return lines, pending
+
+
+def current_lines(rows: Sequence[bytes], decisions: Iterable[bytes] = ()) -> list[Line]:
+    return resolve_lines(rows, decisions)[0]
 
 
 class Glossary:

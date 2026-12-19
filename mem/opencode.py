@@ -15,7 +15,8 @@ def settings(reinject: bool) -> dict:
     instructions = [str(package / "prompt.md")]
     with FileStore(home) as store:
         if reinject:
-            text = compose_memory(current_lines(store.rows("notes")), Glossary([]))
+            lines = current_lines(store.rows("notes"), store.rows("decisions"))
+            text = compose_memory(lines, Glossary([]))
             snapshot = home / "reinject.md"
             snapshot.write_bytes(text.encode("utf-8"))
             instructions.append(str(snapshot))

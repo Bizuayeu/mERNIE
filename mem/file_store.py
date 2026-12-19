@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 from typing import Mapping
 
-LOGS = ("notes", "words", "facts", "episodes", "index", "recalls", "applied")
+LOGS = ("notes", "words", "facts", "episodes", "index", "recalls", "applied", "decisions")
 
 
 def memory_home(env: Mapping[str, str]) -> Path:
