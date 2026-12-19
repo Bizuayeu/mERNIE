@@ -1,24 +1,23 @@
 """Stage 1 contracts, with byte offsets and an engine independent of line breaks."""
 import hashlib
 import unittest
+from datetime import datetime
 
 from mem.domain import Glossary, Index, read_first
 from mem.usecase import apply, recall, write
 
 
 class FakeStore:
-    def __init__(self):
-        self.logs = {}
-        self.pending = False
+    def __init__(self, logs=None):
+        self.logs = {} if logs is None else logs
         self.reads = []
 
-    def append(self, log, row, *, rebuild=False):
+    def append(self, log, row):
         assert isinstance(row, bytes) and row.endswith(b"\n")
         assert row.count(b"\n") == 1 and b"\r" not in row
         data = self.logs.setdefault(log, bytearray())
         offset = len(data)
         data.extend(row)
-        self.pending |= rebuild
         return offset
 
     def rows(self, log):
@@ -28,9 +27,6 @@ class FakeStore:
         self.reads.append((log, offset))
         data = self.logs[log]
         return bytes(data[offset:data.index(b"\n", offset) + 1])
-
-    def applied(self):
-        self.pending = False
 
 
 class FakeEngine:
@@ -83,8 +79,11 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(result.fact, latest)
         self.assertEqual(result.episodes, (last, first))
         self.assertEqual(len(self.store.reads), 3)
-        self.assertIn("春｜2025-02-03T08:00:00+09:00\n".encode(), self.store.rows("recalls"))
-        self.assertFalse(self.store.pending)
+        self.assertEqual(self.store.rows("recalls"), ["2025-02-03T08:00:00+09:00｜春\n".encode()])
+        engine = FakeEngine()
+        apply(self.store, engine)
+        self.assertFalse(engine.estimates)
+        self.assertFalse(engine.loads)
         miss = recall(self.store, "秋")
         self.assertIsNone(miss.fact)
         self.assertEqual(miss.episodes, ())
@@ -123,39 +122,81 @@ class MemoryTests(unittest.TestCase):
         self.put("思考方式", "雨の時は閉じる")
         self.put("性格", "短く答える")
         self.put("性格", "丁寧に")
-        self.assertTrue(self.store.pending)
+        self.assertFalse(self.store.rows("applied"))
         text = "短く答える\n丁寧に\n雨の時は閉じる\n若葉"
         version = hashlib.sha256(text.encode()).hexdigest()
         self.assertEqual(apply(self.store, engine).version, version)
-        self.assertFalse(self.store.pending)
+        [record] = self.store.rows("applied")
+        saved, at = record.decode().rstrip("\n").split("｜")
+        self.assertEqual(saved, version)
+        self.assertIsNotNone(datetime.fromisoformat(at).tzinfo)
         self.put("事実", "庭｜晴れ｜2025-06-01｜係")
         apply(self.store, engine)
         self.assertEqual(engine.estimates, [text])
         self.assertEqual(engine.loads, [(text, version)])
-        self.store.pending = True
-        self.assertEqual(apply(self.store, engine).version, version)
+        self.assertEqual(self.store.rows("applied"), [record])
 
-    def test_overflow_stays_pending_and_limit_is_inclusive(self):
+    def test_restart_checks_the_last_successful_version(self):
+        self.put("性格", "明るく")
+        apply(self.store, FakeEngine())
+        first = self.store.rows("applied")
+        engine = FakeEngine()
+        apply(FakeStore(self.store.logs), engine)
+        self.assertFalse(engine.estimates)
+        self.assertFalse(engine.loads)
+        self.put("単語帳", "若葉｜庭｜")
+        apply(FakeStore(self.store.logs), engine)
+        apply(FakeStore(self.store.logs), engine)
+        text = "明るく\n若葉"
+        version = hashlib.sha256(text.encode()).hexdigest()
+        self.assertEqual(engine.estimates, [text])
+        self.assertEqual(engine.loads, [(text, version)])
+        records = self.store.rows("applied")
+        self.assertEqual(records[:-1], first)
+        self.assertTrue(records[-1].startswith(f"{version}｜".encode()))
+
+    def test_identical_replacement_does_not_reload(self):
+        self.put("思考方式", "雨の時は待つ")
+        apply(self.store, FakeEngine())
+        before = self.store.rows("applied")
+        sim = FakeSimilarity({"雨の時は": 1.0})
+        self.put("思考方式", "雨の時は待つ", similarity=sim, threshold=1.0)
+        engine = FakeEngine()
+        apply(self.store, engine)
+        self.assertEqual(len(self.store.rows("notes")), 2)
+        self.assertFalse(engine.estimates)
+        self.assertFalse(engine.loads)
+        self.assertEqual(self.store.rows("applied"), before)
+
+    def test_overflow_does_not_record_version_and_limit_is_inclusive(self):
         engine = FakeEngine(rows=7, max_rows=6)
         self.put("性格", "ゆっくり話す")
         result = apply(self.store, engine)
         self.assertIn("7", result.reason)
         self.assertIn("6", result.reason)
         self.assertFalse(engine.loads)
-        self.assertTrue(self.store.pending)
+        self.assertFalse(self.store.rows("applied"))
         engine.max_rows = 7
-        apply(self.store, engine)
+        apply(FakeStore(self.store.logs), engine)
         self.assertEqual(engine.loads[0][0], "ゆっくり話す")
+        self.assertEqual(len(self.store.rows("applied")), 1)
 
-    def test_engine_failure_keeps_pending(self):
+    def test_engine_failure_leaves_previous_version_for_retry(self):
         class Broken(FakeEngine):
             def load(self, text, version):
                 raise RuntimeError("offline")
 
         self.put("性格", "明るく")
+        apply(self.store, FakeEngine())
+        before = self.store.rows("applied")
+        self.put("性格", "丁寧に")
         with self.assertRaises(RuntimeError):
             apply(self.store, Broken())
-        self.assertTrue(self.store.pending)
+        self.assertEqual(self.store.rows("applied"), before)
+        engine = FakeEngine()
+        apply(FakeStore(self.store.logs), engine)
+        self.assertEqual(engine.loads[0][0], "明るく\n丁寧に")
+        self.assertEqual(len(self.store.rows("applied")), 2)
 
     def test_threshold_inclusive_tie_replaces_first_current_slot(self):
         self.put("思考方式", "朝の時は起きる")
@@ -188,4 +229,3 @@ class MemoryTests(unittest.TestCase):
             with self.subTest(kind=kind, body=body), self.assertRaises(ValueError):
                 write(self.store, kind, body)
         self.assertEqual(self.store.logs, {})
-        self.assertFalse(self.store.pending)

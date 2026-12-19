@@ -1,4 +1,4 @@
-"""Memory operations for a single writer. Store owns the pending checkpoint."""
+"""Memory operations for a single writer, backed by append-only logs."""
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Protocol, Sequence
@@ -10,11 +10,8 @@ from .domain import (
 
 
 class Store(Protocol):
-    @property
-    def pending(self) -> bool: ...
-
-    def append(self, log: str, row: bytes, *, rebuild: bool = False) -> int:
-        """Append one record, marking pending if requested. Return its byte offset."""
+    def append(self, log: str, row: bytes) -> int:
+        """Append one record and return its byte offset."""
         ...
 
     def rows(self, log: str) -> Sequence[bytes]:
@@ -22,10 +19,6 @@ class Store(Protocol):
         ...
 
     def read_at(self, log: str, offset: int) -> bytes: ...
-
-    def applied(self) -> None:
-        """Acknowledge a successful load without rewriting memory records."""
-        ...
 
 
 class Engine(Protocol):
@@ -45,7 +38,7 @@ class Similarity(Protocol):
     def score(self, new: str, old: str) -> float: ...
 
 
-def _timestamp(at: str | None) -> str:
+def _timestamp(at: str | None = None) -> str:
     return datetime.now(timezone.utc).isoformat() if at is None else field(at)
 
 
@@ -70,12 +63,12 @@ def write(store: Store, kind: str, body: str, *, at: str | None = None,
         if kind == "思考方式" and line.condition and similarity is not None and threshold is not None:
             slot = _replacement(store, line.condition, similarity, threshold)
             line = Line(kind, body, slot)
-        store.append("notes", line.record(start), rebuild=True)
+        store.append("notes", line.record(start))
         return
 
     entry = parse(kind, body)
     if isinstance(entry, Word):
-        store.append("words", encode(start, *entry), rebuild=True)
+        store.append("words", encode(start, *entry))
         return
 
     if isinstance(entry, Fact):
@@ -104,7 +97,7 @@ def recall(store: Store, word: str, *, at: str | None = None) -> Recall:
     fact = read_first(index, key, glossary)
     episodes = read_all(index, key, glossary)
     result = Recall(body(fact) if fact else None, tuple(map(body, episodes)))
-    store.append("recalls", encode(word, _timestamp(at)))
+    store.append("recalls", encode(_timestamp(at), word))
     return result
 
 
@@ -115,13 +108,17 @@ class ApplyResult:
 
 
 def apply(store: Store, engine: Engine) -> ApplyResult:
-    if not store.pending:
-        return ApplyResult()
     text = compose_memory(current_lines(store.rows("notes")), Glossary(store.rows("words")))
+    if not text:
+        return ApplyResult()
+    version = memory_version(text)
+    applied = store.rows("applied")
+    if applied and decode(applied[-1])[0] == version:
+        return ApplyResult()
+
     rows = engine.count_rows(text)
     if rows > engine.max_rows:
         return ApplyResult(reason=f"Memory needs {rows} prefill rows, limit is {engine.max_rows}")
-    version = memory_version(text)
     engine.load(text, version)
-    store.applied()
+    store.append("applied", encode(version, _timestamp()))
     return ApplyResult(version=version)
