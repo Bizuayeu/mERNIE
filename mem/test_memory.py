@@ -203,6 +203,7 @@ class MemoryTests(unittest.TestCase):
         self.put("性格", "明るく")
         self.put("思考方式", "昼の時は読む")
         self.put("思考方式", "夜の時は眠る")
+        apply(self.store, FakeEngine())  # Establish the three candidates before testing the tie.
         sim = FakeSimilarity({"朝の時は": 0.1, "昼の時は": 0.8, "夜の時は": 0.8})
         self.put("思考方式", "午後の時は歩く", similarity=sim, threshold=0.8)
         self.assertEqual(sim.calls, [("午後の時は", old) for old in sim.scores])

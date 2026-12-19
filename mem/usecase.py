@@ -73,8 +73,8 @@ def write(store: Store, kind: str, body: str, *, at: str | None = None,
     if kind in ("性格", "思考方式"):
         line = Line(kind, field(body))
         if kind == "思考方式" and line.condition and similarity is not None and threshold is not None:
-            # An immediate replacement needs its preceding slots to stay fixed.
-            slot = _replacement(_resolve(store, None, None), line.condition, similarity, threshold)
+            lines = _resolve(store, similarity, threshold)
+            slot = _replacement(lines, line.condition, similarity, threshold)
             line = Line(kind, body, slot)
         store.append("notes", line.record(start))
         return

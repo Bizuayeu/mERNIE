@@ -99,6 +99,23 @@ class Scores:
 
 
 class DecisionTests(unittest.TestCase):
+    def test_immediate_write_resolves_pending_notes_like_batch_apply(self):
+        pairs = {("大雨の時は", "雨の時は"): 0.8,
+                 ("豪雨の時は", "雨の時は"): 0.1,
+                 ("豪雨の時は", "大雨の時は"): 0.9}
+        for immediate in (True, False):
+            with self.subTest(immediate=immediate):
+                store, engine, sim = FakeStore(), FakeEngine(), Scores(pairs)
+                options = {"similarity": sim, "threshold": 0.8}
+                write(store, "思考方式", "雨の時は待つ")
+                write(store, "思考方式", "大雨の時は休む")
+                write(store, "思考方式", "豪雨の時は避難する", **(options if immediate else {}))
+                expected = [("大雨の時は", "雨の時は"), ("豪雨の時は", "大雨の時は")]
+                self.assertEqual(sim.calls, expected if immediate else [])
+                apply(store, engine, **options)
+                self.assertEqual(sim.calls, expected)
+                self.assertEqual(engine.loads[0][0], "豪雨の時は避難する")
+
     def test_identical_vectors_at_exact_cutoff_from_independent_replays(self):
         mem = MemFile.decode(dump())
         sim = RowSimilarity()
