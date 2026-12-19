@@ -1,0 +1,159 @@
+"""Exercise the same append-only logs through a real stdio client and server."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from mem.file_store import FileStore, memory_home
+from mem.usecase import recall, write
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVER = [sys.executable, "-B", "-m", "mem.mcp_server"]
+
+
+class FileTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="mernie-"))
+
+    def run_module(self, command, data=b""):
+        return subprocess.run(command, cwd=ROOT, input=data, capture_output=True,
+                              env={**os.environ, "MERNIE_HOME": str(self.home)})
+
+    def test_settings(self):
+        for env in ({}, {"MERNIE_HOME": ""}, {"MERNIE_HOME": "  "}):
+            self.assertEqual(memory_home(env), Path.home() / ".mernie")
+        self.assertEqual(memory_home({"MERNIE_HOME": str(self.home)}), self.home)
+        for path in ("relative", str(ROOT / "data"), str(ROOT / "README.md"), "bad\npath"):
+            with self.subTest(path=path), self.assertRaises(ValueError) as error:
+                memory_home({"MERNIE_HOME": path})
+            self.assertIn("MERNIE_HOME", str(error.exception))
+            self.assertIn(repr(path), str(error.exception))
+
+    def test_bytes_offsets_and_restart(self):
+        with FileStore(self.home) as store:
+            write(store, "事実", "花｜赤｜春｜係")
+            before = {p: p.read_bytes() for p in self.home.glob("*.log")}
+            write(store, "事実", "花｜白｜夏｜係")
+            write(store, "エピソード", "夏｜花｜喜び1｜咲いた｜水")
+        with FileStore(self.home) as store:
+            result = recall(store, "花")
+            self.assertEqual(result.fact, "花｜白｜夏｜係")
+            self.assertEqual(result.episodes, ("夏｜花｜喜び1｜咲いた｜水",))
+        self.assertEqual(len(before), 2)
+        for path, prefix in before.items():
+            data = path.read_bytes()
+            self.assertTrue(data.startswith(prefix))
+            self.assertGreater(len(data), len(prefix))
+        for path in self.home.glob("*.log"):
+            self.assertNotIn(b"\r", path.read_bytes())
+
+    def test_single_writer_across_processes_and_release(self):
+        with FileStore(self.home):
+            blocked = self.run_module(SERVER)
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn(b"writer", blocked.stderr)
+        self.assertEqual(self.run_module(SERVER).returncode, 0)
+
+    def test_unfinished_tail_blocks_start_and_append(self):
+        log = self.home / "index.log"
+        with FileStore(self.home) as store:
+            log.write_bytes(b"unfinished")
+            with self.assertRaisesRegex(ValueError, "LF"):
+                store.append("index", b"next\n")
+        stopped = self.run_module(SERVER)
+        self.assertNotEqual(stopped.returncode, 0)
+        self.assertIn(b"index.log", stopped.stderr)
+        self.assertIn(b"LF", stopped.stderr)
+        self.assertEqual(log.read_bytes(), b"unfinished")
+
+    def exchange(self, calls):
+        requests = [{"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+                    {"method": "notifications/initialized"}, {"id": 2, "method": "tools/list"}]
+        for i, (name, args) in enumerate(calls, 3):
+            requests.append({"id": i, "method": "tools/call", "params": {"name": name, "arguments": args}})
+        data = "".join(json.dumps({"jsonrpc": "2.0", **r}, ensure_ascii=False) + "\n" for r in requests)
+        proc = self.run_module(SERVER, data.encode())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn(b"\r", proc.stdout)
+        replies = [json.loads(row) for row in proc.stdout.splitlines()]
+        self.assertEqual([r["id"] for r in replies], list(range(1, len(calls) + 3)))
+        self.assertEqual(replies[0]["result"]["protocolVersion"], "2025-06-18")
+        tools = replies[1]["result"]["tools"]
+        self.assertEqual([t["name"] for t in tools], ["mem_write", "mem_recall"])
+        for tool in tools:
+            self.assertTrue(all(k.isascii() for k in tool["inputSchema"]["properties"]))
+        return [r["result"] for r in replies[2:]]
+
+    def test_stdio_tools_and_persistence(self):
+        fact = "花｜白｜夏｜係"
+        results = self.exchange([
+            ("mem_write", {"layer": "事実", "body": fact}),
+            ("mem_write", {"layer": "思考方式", "body": "雨の時は待つ"}),
+            ("mem_write", {"layer": "思考方式", "body": "雨の時は休む"}),
+            ("mem_recall", {"word": "花"}),
+        ])
+        self.assertTrue(all(not r["isError"] for r in results))
+        self.assertEqual(json.loads(results[-1]["content"][0]["text"]), {"fact": fact, "episodes": []})
+        with FileStore(self.home) as store:
+            self.assertEqual(len(store.rows("notes")), 2)
+            self.assertEqual(store.rows("applied"), [])
+            self.assertEqual(len(store.rows("recalls")), 1)
+
+    def test_bad_calls_write_no_records(self):
+        calls = [("mem_write", args) for args in (
+            {"layer": "性格", "body": " "}, {"layer": "他", "body": "書く"},
+            {"layer": "性格", "body": "文", "at": "x"}, {"layer": [], "body": "文"},
+            {"layer": "事実", "body": "花"}, {"layer": "性格", "body": "文\r次"},
+            {"layer": "性格"}, None,
+        )] + [("mem_recall", {"word": 2}), ("mem_recall", {"word": ""})]
+        for result in self.exchange(calls):
+            self.assertTrue(result["isError"])
+            self.assertTrue(result["content"][0]["text"])
+        self.assertEqual(list(self.home.glob("*.log")), [])
+
+    def test_launcher_settings_and_reinjection(self):
+        with FileStore(self.home) as store:
+            write(store, "思考方式", "雨の時は待つ")
+            write(store, "単語帳", "花｜庭｜")
+            write(store, "性格", "短く")
+        cmd = [sys.executable, "-B", "-m", "mem.opencode"]
+        base = json.loads(self.run_module(cmd).stdout)
+        server = base["mcp"]["servers"]["mernie"]
+        self.assertEqual(server["type"], "local")
+        self.assertEqual(server["command"], SERVER)
+        self.assertEqual(Path(server["cwd"]), ROOT)
+        self.assertEqual(Path(server["environment"]["MERNIE_HOME"]), self.home)
+        [prompt] = base["instructions"]
+        self.assertIn("mem_recall", Path(prompt).read_text(encoding="utf-8"))
+        injected = json.loads(self.run_module(cmd + ["--reinject"]).stdout)
+        self.assertEqual(injected["instructions"][0], prompt)
+        notes = Path(injected["instructions"][1])
+        self.assertTrue(notes.is_relative_to(self.home))
+        self.assertEqual(notes.read_bytes(), "短く\n雨の時は待つ".encode())
+
+    def test_count_matches_per_turn_and_layer(self):
+        def at(hour):
+            return f"2025-01-01T{hour:02}:00:00+09:00"
+
+        with FileStore(self.home) as store:
+            write(store, "性格", "明るく", at=at(1))
+            write(store, "性格", "丁寧に", at=at(2))
+            write(store, "事実", "花｜赤｜春｜係", at=at(3))
+            write(store, "単語帳", "花｜庭｜", at=at(4))
+            write(store, "エピソード", "夏｜花｜喜び1｜開花｜水", at=at(5))
+            recall(store, "花", at=at(5))
+        turns = [{"start": at(1), "end": at(3), "triggers": ["性格", "事実"]},
+                 {"start": at(3), "end": at(6), "triggers": ["性格", "単語帳", "エピソード"]}]
+        labels = self.home / "turns.jsonl"
+        labels.write_bytes(b"".join(json.dumps(row).encode() + b"\n" for row in turns))
+        proc = self.run_module([sys.executable, "-B", "-m", "mem.count_writes", str(labels), str(self.home)])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        counts = json.loads(proc.stdout)
+        self.assertEqual(counts["性格"], {"picked": 1, "missed": 1, "extra": 1})
+        self.assertEqual(counts["事実"], {"picked": 0, "missed": 1, "extra": 1})
+        for layer in ("単語帳", "エピソード"):
+            self.assertEqual(counts[layer], {"picked": 1, "missed": 0, "extra": 0})
+        self.assertEqual(counts["思考方式"], {"picked": 0, "missed": 0, "extra": 0})

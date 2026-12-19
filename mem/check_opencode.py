@@ -1,0 +1,142 @@
+"""Windows smoke test: python -B -m mem.check_opencode PATH_TO_MERNIE_PS1
+
+Run the installed OpenCode against a loopback fixture. Only the temporary
+launcher copy is run. It has no tunnel setup or access to real memory logs.
+"""
+import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import time
+
+from .file_store import FileStore
+from .usecase import write
+
+NOTE = "fixture-personality"
+FACT = "青空｜晴れ｜夏｜係"
+
+
+class Fixture(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/v1/models":
+            return self.send_error(404)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        model = {"id": "fixture", "context_length": 65536, "capabilities": {"reasoning": False}}
+        self.wfile.write(json.dumps({"object": "list", "data": [model]}).encode())
+
+    def do_POST(self):
+        if self.path != "/v1/chat/completions":
+            return self.send_error(404)
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        names = {tool["function"]["name"] for tool in request.get("tools", [])}
+        messages = request["messages"]
+        results = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
+        call = None
+        if names and not results and "mernie_mem_write" not in names:
+            # OpenCode can send the first prompt before MCP is ready. Allow one
+            # read of synthetic text after connection, then check the next turn.
+            print("First prompt preceded MCP connection", flush=True)
+            if self.server.ready.wait(30):  # OpenCode's default startup timeout
+                call = "probe", "read", {"filePath": str(self.server.directory / "fixture.txt")}
+        elif {"mernie_mem_write", "mernie_mem_recall"} <= names:
+            if "save" not in results:
+                call = "save", "mernie_mem_write", {"layer": "事実", "body": FACT}
+            elif "lookup" not in results:
+                call = "lookup", "mernie_mem_recall", {"word": "青空"}
+            else:
+                prompt = json.dumps(messages, ensure_ascii=False)
+                self.server.passed = (NOTE in prompt and "捨てる文脈は書かない" in prompt
+                                      and "記録しました" in str(results["save"])
+                                      and FACT in str(results["lookup"]))
+
+        if call:
+            identifier, name, args = call
+            print("Requesting", name, flush=True)
+            function = {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}
+            delta = {"role": "assistant", "tool_calls": [
+                {"index": 0, "id": identifier, "type": "function", "function": function}]}
+        else:
+            delta = {"role": "assistant", "content": "done"}
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for part, finish in ((delta, None), ({}, "tool_calls" if call else "stop")):
+            chunk = {"id": "chatcmpl-test", "object": "chat.completion.chunk",
+                     "created": int(time.time()), "model": "fixture",
+                     "choices": [{"index": 0, "delta": part, "finish_reason": finish}]}
+            self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+def isolated_launcher(launcher, directory, port):
+    source = launcher.read_text(encoding="utf-8-sig")
+    root = Path(__file__).resolve().parents[1]
+    # Fail closed if the launcher's structure changes.
+    start = source.index("    # Use a listener")
+    end = source.index("    # The tunnel accepts", start)
+    source = source[:start] + source[end:]
+    source = source.replace("$port = 8896", f"$port = {port}")
+    source = source.replace("Join-Path $workspace 'mERNIE-wt/mem'", "'" + str(root).replace("'", "''") + "'")
+    if ("ssh.exe" in source or "Start-Process" in source or "8896" in source
+            or f"$port = {port}" not in source or "mERNIE-wt/mem" in source):
+        raise RuntimeError("could not isolate the launcher")
+    target = directory / "fixture.ps1"
+    target.write_bytes(source.encode("utf-8-sig"))
+    return target
+
+
+def check(launcher):
+    directory = Path(tempfile.mkdtemp(prefix="mernie-opencode-"))
+    print("Fixture directory", directory, flush=True)
+    (directory / "fixture.txt").write_bytes(b"fixture")
+    data = directory / "memory data"
+    with FileStore(data) as store:
+        write(store, "性格", NOTE)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPENCODE_", "MERNIE_"))}
+    for key in ("CACHE", "DATA", "CONFIG", "STATE"):
+        env[f"XDG_{key}_HOME"] = str(directory / key)
+    env.update(MERNIE_HOME=str(data), OPENCODE_DISABLE_AUTOUPDATE="1",
+               OPENCODE_DISABLE_MODELS_FETCH="1", OPENCODE_DISABLE_PROJECT_CONFIG="1",
+               OPENCODE_DISABLE_CLAUDE_CODE="1", PYTHONUTF8="1")
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+        server.directory = directory
+        server.ready = threading.Event()
+        server.passed = False
+        script = isolated_launcher(launcher, directory, server.server_port)
+        command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-File", str(script),
+                   "-Reinject", "run", "--auto", "--title", "fixture", "--format", "json",
+                   "test memory", "--log-level", "debug", "--print-logs"]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with subprocess.Popen(command, cwd=directory, env=env, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as proc:
+                with (directory / "diagnostic.txt").open("wb") as log:
+                    for line in proc.stderr:
+                        log.write(line.replace(b"\r", b""))
+                        if b"mcp connected" in line and b"server=mernie" in line:
+                            server.ready.set()
+        finally:
+            server.shutdown()
+        if proc.returncode or not server.passed:
+            raise RuntimeError("OpenCode round trip failed, see fixture diagnostic.txt")
+
+    config = json.loads((directory / "runtime/mernie.json").read_bytes())
+    if config["permission"]["bash"]["git push *"] != "deny" or len(config["instructions"]) != 2:
+        raise RuntimeError("unexpected launcher settings")
+    with FileStore(data) as store:
+        if not len(store.rows("facts")) == len(store.rows("recalls")) == 1:
+            raise RuntimeError("expected exactly one write and one recall")
+    print("OpenCode round trip OK")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("launcher", type=Path)
+    check(parser.parse_args().launcher)

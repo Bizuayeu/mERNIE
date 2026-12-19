@@ -4,6 +4,7 @@ from hashlib import sha256
 from typing import Iterable, Iterator, NamedTuple, Sequence
 
 SEP = "｜"
+LAYERS = ("性格", "思考方式", "単語帳", "事実", "エピソード")
 
 
 def field(value: str) -> str:
