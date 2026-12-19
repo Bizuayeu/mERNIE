@@ -82,9 +82,9 @@ def isolated_launcher(launcher, directory, port):
     end = source.index("    # The tunnel accepts", start)
     source = source[:start] + source[end:]
     source = source.replace("$port = 8896", f"$port = {port}")
-    source = source.replace("Join-Path $workspace 'mERNIE-wt/mem'", "'" + str(root).replace("'", "''") + "'")
+    source = source.replace("Join-Path $workspace 'mERNIE'", "'" + str(root).replace("'", "''") + "'")
     if ("ssh.exe" in source or "Start-Process" in source or "8896" in source
-            or f"$port = {port}" not in source or "mERNIE-wt/mem" in source):
+            or f"$port = {port}" not in source or "Join-Path $workspace 'mERNIE'" in source):
         raise RuntimeError("could not isolate the launcher")
     target = directory / "fixture.ps1"
     target.write_bytes(source.encode("utf-8-sig"))
