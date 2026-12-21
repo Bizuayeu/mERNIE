@@ -136,6 +136,22 @@ class FileTests(unittest.TestCase):
         self.assertTrue(notes.is_relative_to(self.home))
         self.assertEqual(notes.read_bytes(), "短く\n雨の時は待つ".encode())
 
+    def test_first_main_request_must_advertise_both_memory_tools(self):
+        from .check_opencode import FirstRequest
+
+        both = {"mem_write", "mem_recall"}
+        for missing in ({"execute"}, {"mem_write"}, {"mem_recall"}):
+            first = FirstRequest()
+            first.observe(set())  # A title request has no tools.
+            first.observe(missing)
+            first.observe(both)
+            self.assertFalse(first.passed)
+        first = FirstRequest()
+        self.assertFalse(first.passed)
+        first.observe(set())
+        first.observe(both)
+        self.assertTrue(first.passed)
+
     def test_count_matches_per_turn_and_layer(self):
         def at(hour):
             return f"2025-01-01T{hour:02}:00:00+09:00"

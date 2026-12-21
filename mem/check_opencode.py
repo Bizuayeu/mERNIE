@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -18,6 +19,21 @@ from .usecase import write
 
 NOTE = "fixture-personality"
 FACT = "青空｜晴れ｜夏｜係"
+
+
+class FirstRequest:
+    """Ignore auxiliary calls and freeze the first nonempty tool catalog."""
+
+    def __init__(self):
+        self.names = None
+
+    def observe(self, names):
+        if names and self.names is None:
+            self.names = frozenset(names)
+
+    @property
+    def passed(self):
+        return self.names is not None and {"mem_write", "mem_recall"} <= self.names
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -38,13 +54,13 @@ class Fixture(BaseHTTPRequestHandler):
         messages = request["messages"]
         results = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
         call = None
-        if names and not results and "mem_write" not in names:
-            # OpenCode can send the first prompt before MCP is ready. Allow one
-            # read of synthetic text after connection, then check the next turn.
-            print("First prompt preceded MCP connection", flush=True)
-            if self.server.ready.wait(30):  # OpenCode's default startup timeout
-                call = "probe", "read", {"filePath": str(self.server.directory / "fixture.txt")}
-        elif {"mem_write", "mem_recall"} <= names:
+        if self.server.warming:
+            if names:
+                # Keep the synthetic warm-up alive while the catalog is populated.
+                self.server.ready.wait(30)
+        else:
+            self.server.first.observe(names)
+        if names and not self.server.warming and self.server.first.passed:
             if "save" not in results:
                 call = "save", "mem_write", {"layer": "事実", "body": FACT}
             elif "lookup" not in results:
@@ -94,7 +110,6 @@ def isolated_launcher(launcher, directory, port):
 def check(launcher):
     directory = Path(tempfile.mkdtemp(prefix="mernie-opencode-"))
     print("Fixture directory", directory, flush=True)
-    (directory / "fixture.txt").write_bytes(b"fixture")
     data = directory / "memory data"
     with FileStore(data) as store:
         write(store, "性格", NOTE)
@@ -106,25 +121,46 @@ def check(launcher):
                OPENCODE_DISABLE_CLAUDE_CODE="1", PYTHONUTF8="1")
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
-        server.directory = directory
         server.ready = threading.Event()
+        server.first = FirstRequest()
         server.passed = False
         script = isolated_launcher(launcher, directory, server.server_port)
-        command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-File", str(script),
-                   "-Reinject", "run", "--auto", "--title", "fixture", "--format", "json",
-                   "test memory", "--log-level", "debug", "--print-logs"]
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        try:
+        # Generate the reinjection file before checking the warm-up for changes.
+        subprocess.run([sys.executable, "-B", "-m", "mem.opencode", "--reinject"],
+                       cwd=Path(__file__).resolve().parents[1], env=env,
+                       stdout=subprocess.DEVNULL, check=True)
+
+        def snapshot():
+            return {p.name: p.read_bytes() for p in data.iterdir() if p.is_file()}
+
+        def run(title, message, log_name):
+            command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-File", str(script),
+                       "-Reinject", "run", "--auto", "--title", title, "--format", "json",
+                       message, "--log-level", "debug", "--print-logs"]
             with subprocess.Popen(command, cwd=directory, env=env, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as proc:
-                with (directory / "diagnostic.txt").open("wb") as log:
+                with (directory / log_name).open("wb") as log:
                     for line in proc.stderr:
                         log.write(line.replace(b"\r", b""))
                         if b"mcp connected" in line and b"server=mem" in line.split():
                             server.ready.set()
+            if proc.returncode:
+                raise RuntimeError(f"OpenCode failed, see {log_name}")
+
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            before = snapshot()
+            server.warming = True
+            run("warm", "reply without tools", "warm.txt")
+            if not server.ready.is_set() or snapshot() != before:
+                raise RuntimeError("MCP warm-up failed or changed memory")
+            server.warming = False
+            run("fixture", "test memory", "diagnostic.txt")
         finally:
             server.shutdown()
-        if proc.returncode or not server.passed:
+        if not server.first.passed:
+            raise RuntimeError("memory tools missing from first main request")
+        if not server.passed:
             raise RuntimeError("OpenCode round trip failed, see fixture diagnostic.txt")
 
     config = json.loads((directory / "runtime/mernie.json").read_bytes())
