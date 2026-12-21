@@ -8,7 +8,9 @@ From the repository root, run `python -B -m mem.mcp_server` with an MCP stdio cl
 
 The MCP server advertises `write` and `recall`. OpenCode prefixes them with the configured server key `mem`, so the startup prompt and examples use `mem_write` and `mem_recall`. Other clients may apply a different prefix.
 
-OpenCode may send the first message before the MCP connection is ready. If the tools are missing, check the connection and repeat the request once the server is connected. Check the logs before repeating a write whose outcome is uncertain.
+In our OpenCode tests, only the first launch with fresh XDG directories sometimes omitted the memory tools from the first model request. Increasing the MCP timeouts did not prevent this. After OpenCode connected to the memory server once, new conversations with the same XDG directories and server configuration included both tools from the first request, even in a different working directory.
+
+If the tools are missing, confirm the MCP connection and start a new conversation. Check the memory logs before repeating a write whose outcome is uncertain.
 
 ## Arguments and results
 
