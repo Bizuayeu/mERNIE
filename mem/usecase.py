@@ -94,7 +94,8 @@ class ReloadError(RuntimeError):
     """A reload failed before publication."""
 
 
-def _previous(status: HostStatus, settings: ReadySettings) -> ReadyLine | None:
+def verify_status(status: HostStatus, settings: ReadySettings) -> ReadyLine | None:
+    """A stopped service has no live settings, so verify its prior version using the new settings."""
     current, live = status.current, status.ready
     if not status.running:
         if live is not None:
@@ -130,28 +131,34 @@ def _verify_start(line: str | None, expected: ReadyLine | None) -> None:
         ready_ok(line, expected)
 
 
-def reload(host: Host, version: str, frame: Sequence[int], memory: Sequence[int],
-           paddings: Sequence[Sequence[int]], settings: ReadySettings) -> None:
-    """Validate locally, then replace the serving version or restore the prior one once."""
+def prepare_prompts(frame: Sequence[int], memory: Sequence[int],
+                    paddings: Sequence[Sequence[int]]) -> tuple[list[list[int]], int]:
+    """Validate the entire request before opening a host session."""
     m = len(frame) + len(memory)
     if m < MIN_KEPT:
         if len(paddings) != 2 or list(paddings[0]) == list(paddings[1]):
             raise ValueError("short memory needs two distinct paddings")
     else:
         paddings = ((),)
-    prompts = [dump_ids(frame, memory, pad)[0] for pad in paddings]
+    return [dump_ids(frame, memory, pad)[0] for pad in paddings], m
+
+
+def reload(host: Host, version: str, frame: Sequence[int], memory: Sequence[int],
+           paddings: Sequence[Sequence[int]], settings: ReadySettings) -> None:
+    """Validate locally, then replace the serving version or restore the prior one once."""
+    prompts, m = prepare_prompts(frame, memory, paddings)
 
     with host.lock():
         try:
             status = host.status()
         except Exception as exc:
             raise ReloadError(f"status: {exc}") from exc
-        previous = _previous(status, settings)
+        previous = verify_status(status, settings)
         old_version = status.current.version if status.current else None
         try:
             host.down()
         except Exception as exc:
-            raise ReloadError(f"down: {exc}") from exc
+            raise ReloadError(f"down: {exc} (service may already be stopped)") from exc
 
         candidate_may_be_running = False
         stage = "dump"

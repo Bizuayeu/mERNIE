@@ -1,0 +1,160 @@
+"""Public client tests use synthetic settings, transport and tokenizer only."""
+from contextlib import redirect_stdout
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from mem.apply import main, status_report
+from mem.engine import EngineV0, load_tokenizer
+from mem.file_store import FileStore
+from mem.site import Site
+from mem.ssh_host import SshHost
+from mem.test_reload import FakeHost, OLD, NEW
+from mem.usecase import Current, apply, write
+
+
+class TestClient(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="apply-"))
+        self.home = self.root / "data"
+        self.config = self.root / "site.json"
+        (self.root / "connection").write_bytes(b"")
+        (self.root / "vocab").write_bytes(b"{}")
+        self.raw = dict(rank0="first", rank1="second", peer="second", root="~/fixture",
+                        script="~/fixture/serve.py", script_sha256="1"*64,
+                        binary="~/fixture/model-runner", binary_sha_prefix="c"*16,
+                        model="~/fixture/weights", port=12345, ssh_config="connection",
+                        tokenizer="vocab", tokenizer_sha256=hashlib.sha256(b"{}").hexdigest(),
+                        frame=[2, 9], frame_sha256=hashlib.sha256(struct.pack("<II", 2, 9)).hexdigest(),
+                        paddings=[[31]*260, [32]*270], ready={})
+        self.config.write_bytes(json.dumps(self.raw).encode())
+        self.site = Site.read(self.config)
+
+    def test_strict_site(self):
+        for field, bad in (("extra", 0), ("rank0", "-bad"), ("rank1", "bad host"),
+                           ("script", "bad;cmd"), ("root", "~/../escape"), ("port", True),
+                           ("tokenizer_sha256", "bad"), ("frame_sha256", "0"*64), ("frame", [2, 10]),
+                           ("paddings", [[1], [2]]), ("ready", {"alpha": -1})):
+            self.config.write_bytes(json.dumps(dict(self.raw, **{field: bad})).encode())
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
+                Site.read(self.config)
+
+    def test_digest_checked_before_import(self):
+        (self.root / "vocab").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "tokenizer_sha256"):
+            load_tokenizer(self.site)
+
+    def test_engine_frames_lf_and_reloads(self):
+        host = FakeHost()
+        calls = []
+
+        def encode(text):
+            calls.append(text)
+            return [44]
+
+        engine = EngineV0(self.site, host, encode)
+        self.assertEqual(engine.count_rows("文"), 3)
+        engine.load("文", NEW.version)
+        self.assertEqual(set(calls), {"文\n"})
+        self.assertEqual(host.prompts[0][:4], [2, 9, 44, 10])
+        self.assertEqual(host.current, NEW)
+
+    def test_over_limit_no_host(self):
+        host = FakeHost()
+        with FileStore(self.home) as store:
+            write(store, "性格", "文")
+            result = apply(store, EngineV0(self.site, host, lambda text: [1]*2047))
+            self.assertIn("2048", result.reason)
+        self.assertFalse(host.calls)
+
+    def test_writer_contention_stops_before_host(self):
+        with FileStore(self.home), patch.dict(os.environ, {"MERNIE_HOME": str(self.home)}), \
+             patch("mem.apply.SshHost") as host, redirect_stdout(io.StringIO()) as output:
+            self.assertNotEqual(main(["--site", str(self.config)]), 0)
+            self.assertIn("writer", output.getvalue())
+            host.assert_not_called()
+
+    def test_dry_run_never_opens_a_session(self):
+        with FileStore(self.home) as store:
+            write(store, "性格", "文")
+        with patch.dict(os.environ, {"MERNIE_HOME": str(self.home)}), \
+             patch("mem.engine.load_tokenizer", return_value=lambda text: [55]), \
+             patch("mem.apply.SshHost") as host, redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main(["--dry-run", "--site", str(self.config)]), 0)
+            self.assertEqual(json.loads(output.getvalue())["prompts"], 2)
+            host.return_value.lock.assert_not_called()
+        self.assertFalse((self.home/"applied.log").exists())
+
+    def test_status_is_read_only_and_one_line(self):
+        host = FakeHost()
+        with FileStore(self.home) as store:
+            write(store, "性格", "文")
+        with patch.dict(os.environ, {"MERNIE_HOME": str(self.home)}), \
+             patch("mem.apply.SshHost", return_value=host), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main(["--status", "--site", str(self.config)]), 0)
+        self.assertEqual(len(output.getvalue().splitlines()), 1)
+        record = json.loads(output.getvalue())
+        self.assertEqual(record["state"], "stale")
+        self.assertEqual(record["loaded"], OLD.version)
+        self.assertEqual(record["local"], hashlib.sha256("文".encode()).hexdigest())
+        self.assertEqual(host.calls, ["status"])
+        self.assertFalse((self.home/"applied.log").exists())
+
+    def test_unchanged_local_version_cannot_hide_status_mismatch(self):
+        host = FakeHost()
+        host.current = NEW
+        with FileStore(self.home) as store:
+            write(store, "性格", "文")
+            version = hashlib.sha256("文".encode()).hexdigest()
+            store.append("applied", (version + "｜2026-01-01T00:00:00+00:00\n").encode())
+        with patch.dict(os.environ, {"MERNIE_HOME": str(self.home)}), \
+             patch("mem.engine.load_tokenizer", return_value=lambda text: [55]), \
+             patch("mem.apply.SshHost", return_value=host), redirect_stdout(io.StringIO()) as output:
+            self.assertNotEqual(main(["--site", str(self.config)]), 0)
+            self.assertIn("mismatch", output.getvalue())
+            self.assertEqual(host.calls, ["status"])
+
+    def test_status_mismatch_is_explicit(self):
+        host = FakeHost()
+        host.current = NEW
+        with host.lock():
+            with self.assertRaisesRegex(RuntimeError, "mismatch"):
+                status_report(host.status(), NEW.version, self.site)
+
+    def test_version_rejected_before_transport(self):
+        host = SshHost(self.site)
+        for bad in ("", "../escape", "f"*63, "F"*64, "b"*64+"\n", "none"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "version"):
+                host.up(bad)
+            with self.assertRaisesRegex(ValueError, "version"):
+                host.dump(bad, [[2, 9, 77, 10]])
+            with self.assertRaisesRegex(ValueError, "version"):
+                host.set_current(Current(bad, "2"*64, 3))
+
+    def test_one_ssh_process_and_no_prompt_in_argv(self):
+        def response(cmd, value):
+            return (json.dumps({"ok": True, "value": value}) + "\n== mernie-serve " +
+                    cmd + " finished ok\n").encode()
+        data = response("lock", None) + response("dump", [{"rows":3, "sha256":"a"*64}])
+        with patch("mem.ssh_host.subprocess.Popen") as popen:
+            proc = popen.return_value
+            proc.__enter__.return_value = proc
+            proc.stdout = io.BytesIO(data)
+            commands = []
+            proc.stdin.write.side_effect = commands.append
+            host = SshHost(self.site)
+            with host.lock():
+                host.dump(NEW.version, [[2, 9, 123456, 10]])
+            popen.assert_called_once()
+            argv = popen.call_args.args[0]
+            self.assertIsInstance(argv, list)
+            self.assertIn("-F", argv)
+            self.assertIn("BatchMode=yes", argv)
+            self.assertNotIn("123456", " ".join(argv))
+            self.assertTrue(commands)

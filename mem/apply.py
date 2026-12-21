@@ -1,0 +1,66 @@
+"""Apply memory separately from chat: python -m mem.apply --site FILE [--status | --dry-run]."""
+import argparse
+import json
+import os
+from pathlib import Path
+
+from .domain import Glossary, compose_memory, current_lines, memory_version
+from .engine import EngineV0
+from .file_store import FileStore, memory_home
+from .site import Site
+from .ssh_host import SshHost
+from .usecase import apply, prepare_prompts, verify_status
+
+
+def status_report(status, local, site):
+    verify_status(status, site.ready)
+    loaded = status.current.version if status.running and status.current else None
+    state = "stopped" if not status.running else ("current" if loaded == local else "stale")
+    return dict(state=state, local=local, loaded=loaded, rank0=site.remote.rank0,
+                port=site.remote.port, ssh_config=str(site.ssh_config))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--site", type=Path, default=os.environ.get("MERNIE_SITE") or None)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--status", action="store_true")
+    mode.add_argument("--dry-run", action="store_true", help="check tokenization and dump limits locally")
+    args = parser.parse_args(argv)
+    try:
+        with FileStore(memory_home(os.environ)) as store:
+            if args.site is None:
+                raise ValueError("provide --site or MERNIE_SITE")
+            site = Site.read(args.site)
+            host = SshHost(site)
+            if args.status or args.dry_run:
+                lines = current_lines(store.rows("notes"), store.rows("decisions"))
+                text = compose_memory(lines, Glossary(store.rows("words")))
+                local = memory_version(text) if text else None
+                if args.dry_run:
+                    prompts, rows = [], 0
+                    if text:
+                        tokens = EngineV0(site, host).encode(text + "\n")
+                        prompts, rows = prepare_prompts(site.frame, tokens, site.paddings)
+                    result = dict(state="dry", local=local, rows=rows, prompts=len(prompts))
+                else:
+                    with host.lock():
+                        result = status_report(host.status(), local, site)
+            else:
+                outcome = apply(store, EngineV0(site, host))
+                if outcome.reason:
+                    raise ValueError(outcome.reason)
+                # A local no-op still needs to detect an out-of-band server restart.
+                if outcome.version is None and store.rows("applied"):
+                    with host.lock():
+                        verify_status(host.status(), site.ready)
+                result = dict(state="applied" if outcome.version else "unchanged", version=outcome.version)
+        print(json.dumps(result))
+        return 0
+    except (OSError, ValueError, RuntimeError, ImportError, KeyError, TypeError) as exc:
+        print(json.dumps({"state": "error", "reason": str(exc)}))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
