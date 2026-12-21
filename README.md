@@ -22,7 +22,7 @@ Development takes place on `dev`. `main` holds finished deliverables only.
 | Measurement 1 (dilution) | Run internally. Results remain private |
 | Activation capture and memory branch | Implemented in an experimental TensorFold fork (not published) |
 | Measurement 2 (effect) | Run internally. Results remain private |
-| [Memory tools](docs/memory-tools.md) | GPU-independent components implemented in [mem/](mem/). Engine loading and evaluation of the tools are pending |
+| [Memory tools](docs/memory-tools.md) | [mem/](mem/) provides local tools and a separate `python -m mem.apply` command to load a new memory version on a configured service. |
 
 ## Setup it targets
 

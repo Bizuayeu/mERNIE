@@ -1,6 +1,6 @@
 # mERNIE memory tools
 
-The local MCP server can record memories and retrieve facts and episodes immediately. Personality, thinking rules and glossary names also supply the text for a future activation snapshot. The engine loader is still pending. In the planned v0 integration, changes to that snapshot take effect at the next startup. Compaction alone will not reload it.
+The local MCP server can record memories and retrieve facts and episodes immediately. To load personality, thinking rules and glossary names as activations, run `python -m mem.apply` separately. When the assembled text changes, v0 restarts the service twice, first to capture the snapshot and then to serve it. The new memory takes effect at that second startup. Compaction and opening a chat do not trigger a reload.
 
 ## Run the server
 
@@ -54,7 +54,7 @@ Read the index from the bottom up. Return the first matching fact and every matc
 
 ## Storage and recovery
 
-`MERNIE_HOME` defaults to `~/.mernie` when unset, empty or blank. To change it, set an absolute directory outside the repository. Treat it as private conversation data. Only one writer can hold `writer.lock` per directory. A second writer stops with an error. Closing the process releases the OS lock.
+`MERNIE_HOME` defaults to `~/.mernie` when unset, empty or blank. To change it, set an absolute directory outside the repository. Treat it as private conversation data. Only one writer can hold `writer.lock` per directory. While a chat holds the lock, `mem.apply` exits before contacting the service, including in status mode. Close the chat to release the lock and use the same memory directory for the command.
 
 The following UTF-8 logs are append-only. Each row ends with one LF. Times default to UTC in ISO 8601 format. The date in a body is supplied by the caller.
 
@@ -66,17 +66,30 @@ The following UTF-8 logs are append-only. Each row ends with one LF. Times defau
 | `episodes.log` | `time｜date｜partner｜emotion｜event｜detail` |
 | `index.log` | `key｜log@byte_offset｜start_time` where the location is `facts@…` or `episodes@…` |
 | `recalls.log` | `time｜word` |
-| `applied.log` | `version｜time` for each successful engine load |
+| `applied.log` | `version｜time` appended only after the running service passes verification and the new version is marked current |
 | `decisions.log` | `first_note_index｜slot｜…` with one slot per consecutive note in the batch |
 
 Offsets and indices start at zero. The writer flushes the body before appending its index entry. An interruption between those writes leaves a complete body that recall cannot reach. If a nonempty log lacks a final LF, the store refuses to append to that tail. Preserve the files and inspect the incomplete record before recovery. Changing earlier bytes can invalidate later offsets.
 
-## Resolving notes and loading a version
+## Apply a memory version
 
-1. MCP writes notes as additions (`+`). At startup, `apply` replays previous decisions and processes new notes in order. A numeric slot replaces the thinking rule at that position in the current list, including personality entries when counting positions. The new sentence occupies only the old position.
+Run the commands below from the repository root. Supply a private JSON file outside the repository with `--site`, or set `MERNIE_SITE` to its path and omit `--site`. The explicit option takes precedence. Loading requires the private controller and compatible engine, plus the Python `tokenizers` package for local encoding. The MCP tools work independently.
+
+| Command | Effect |
+|---|---|
+| `python -m mem.apply --site SITE_FILE --dry-run` | Check the configured tokenizer, prompt size and padding locally. No connection or restart. |
+| `python -m mem.apply --site SITE_FILE --status` | Contact the service and compare `local` with `loaded`. The state is `current`, `stale` or `stopped`. A live snapshot that disagrees with the current record is an error. |
+| `python -m mem.apply --site SITE_FILE` | Apply a changed version. This interrupts serving, so coordinate with other users first. |
+
+### How the command decides what to load
+
+1. MCP writes notes as additions (`+`). The apply command replays previous decisions and processes new notes in order. A numeric slot replaces the thinking rule at that position in the current list, including personality entries when counting positions. The new sentence occupies only the old position.
 2. Compare the condition through the first `の時は` with earlier current conditions. Choose the highest similarity at or above the threshold. The earliest position wins ties. Without a condition, a similarity measure or a threshold, keep the addition. The threshold is the lowest same-situation score only when it strictly exceeds every different-situation score.
 3. Append the batch to `decisions.log` once all comparisons succeed. These decisions survive restarts, including additions made without a measure. A later load failure or capacity error leaves them in effect.
-4. Join personality sentences, thinking rules and current glossary names in that order with LF and no final newline. Hash the UTF-8 text with SHA-256. Empty text or a match with the last successful version skips the engine entirely.
-5. For a changed version, ask the engine for the prefill token count. If it exceeds the engine limit, return the reason and keep the full text. Otherwise load once and append to `applied.log` only on success. A failed load can be retried.
+4. Join personality sentences, thinking rules and current glossary names in that order with LF and no final newline. The SHA-256 of this UTF-8 text is the version. Empty text or a match with the last entry in `applied.log` skips the restart. If there is a prior entry, the command still checks the live state. Use `--status` to see what is actually running.
+5. For a changed version, count the framed prompt tokens locally. If the request exceeds capacity, the command stops before interrupting the service. It never truncates the memory.
+6. Check the live state against the current record, stop the service and start a capture process. For short prompts, verify that two different fillers yield identical snapshots after trimming. Restart with the verified file and check its row count, file digest, layer mask, weight, query offset and merge mode before marking it current.
 
-`apply` is a Python operation, separate from the two MCP tools. The optional OpenCode reinjection mode writes a derived `reinject.md` containing current personality and thinking rules for use as text instructions.
+If capture, startup or verification fails after shutdown, the command attempts to restore the previous version once, or starts without memory if there was no previous version. It reports the failed step and leaves `applied.log` unchanged. If recovery also fails, it attempts to stop the service and reports both errors. If the initial shutdown itself fails, check the service state before retrying.
+
+OpenCode's optional reinjection mode writes the current personality and thinking rules to `reinject.md` for use as text instructions. It leaves the activation snapshot unchanged.
