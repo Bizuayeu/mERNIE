@@ -6,6 +6,8 @@ The local MCP server can record memories and retrieve facts and episodes immedia
 
 From the repository root, run `python -B -m mem.mcp_server` with an MCP stdio client. The server uses the Python standard library. [mem/prompt.md](../mem/prompt.md) is the canonical startup prompt. [mem/opencode.py](../mem/opencode.py) generates the MCP settings and instruction paths for OpenCode.
 
+The MCP server advertises `write` and `recall`. OpenCode prefixes them with the configured server key `mem`, so the startup prompt and examples use `mem_write` and `mem_recall`. Other clients may apply a different prefix.
+
 OpenCode may send the first message before the MCP connection is ready. If the tools are missing, check the connection and repeat the request once the server is connected. Check the logs before repeating a write whose outcome is uncertain.
 
 ## Arguments and results

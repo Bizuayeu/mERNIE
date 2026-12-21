@@ -38,17 +38,17 @@ class Fixture(BaseHTTPRequestHandler):
         messages = request["messages"]
         results = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
         call = None
-        if names and not results and "mernie_mem_write" not in names:
+        if names and not results and "mem_write" not in names:
             # OpenCode can send the first prompt before MCP is ready. Allow one
             # read of synthetic text after connection, then check the next turn.
             print("First prompt preceded MCP connection", flush=True)
             if self.server.ready.wait(30):  # OpenCode's default startup timeout
                 call = "probe", "read", {"filePath": str(self.server.directory / "fixture.txt")}
-        elif {"mernie_mem_write", "mernie_mem_recall"} <= names:
+        elif {"mem_write", "mem_recall"} <= names:
             if "save" not in results:
-                call = "save", "mernie_mem_write", {"layer": "事実", "body": FACT}
+                call = "save", "mem_write", {"layer": "事実", "body": FACT}
             elif "lookup" not in results:
-                call = "lookup", "mernie_mem_recall", {"word": "青空"}
+                call = "lookup", "mem_recall", {"word": "青空"}
             else:
                 prompt = json.dumps(messages, ensure_ascii=False)
                 self.server.passed = (NOTE in prompt and "捨てる文脈は書かない" in prompt
@@ -120,7 +120,7 @@ def check(launcher):
                 with (directory / "diagnostic.txt").open("wb") as log:
                     for line in proc.stderr:
                         log.write(line.replace(b"\r", b""))
-                        if b"mcp connected" in line and b"server=mernie" in line:
+                        if b"mcp connected" in line and b"server=mem" in line.split():
                             server.ready.set()
         finally:
             server.shutdown()

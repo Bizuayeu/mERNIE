@@ -26,7 +26,7 @@ def settings(reinject: bool) -> dict:
         "environment": {"MERNIE_HOME": str(home)},
         "codemode": False, "protocol": "legacy",
     }
-    return {"instructions": instructions, "mcp": {"servers": {"mernie": server}}}
+    return {"instructions": instructions, "mcp": {"servers": {"mem": server}}}
 
 
 if __name__ == "__main__":

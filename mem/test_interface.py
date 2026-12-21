@@ -82,7 +82,7 @@ class FileTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in replies], list(range(1, len(calls) + 3)))
         self.assertEqual(replies[0]["result"]["protocolVersion"], "2025-06-18")
         tools = replies[1]["result"]["tools"]
-        self.assertEqual([t["name"] for t in tools], ["mem_write", "mem_recall"])
+        self.assertEqual([t["name"] for t in tools], ["write", "recall"])
         for tool in tools:
             self.assertTrue(all(k.isascii() for k in tool["inputSchema"]["properties"]))
         return [r["result"] for r in replies[2:]]
@@ -90,10 +90,10 @@ class FileTests(unittest.TestCase):
     def test_stdio_tools_and_persistence(self):
         fact = "花｜白｜夏｜係"
         results = self.exchange([
-            ("mem_write", {"layer": "事実", "body": fact}),
-            ("mem_write", {"layer": "思考方式", "body": "雨の時は待つ"}),
-            ("mem_write", {"layer": "思考方式", "body": "雨の時は休む"}),
-            ("mem_recall", {"word": "花"}),
+            ("write", {"layer": "事実", "body": fact}),
+            ("write", {"layer": "思考方式", "body": "雨の時は待つ"}),
+            ("write", {"layer": "思考方式", "body": "雨の時は休む"}),
+            ("recall", {"word": "花"}),
         ])
         self.assertTrue(all(not r["isError"] for r in results))
         self.assertEqual(json.loads(results[-1]["content"][0]["text"]), {"fact": fact, "episodes": []})
@@ -103,12 +103,12 @@ class FileTests(unittest.TestCase):
             self.assertEqual(len(store.rows("recalls")), 1)
 
     def test_bad_calls_write_no_records(self):
-        calls = [("mem_write", args) for args in (
+        calls = [("write", args) for args in (
             {"layer": "性格", "body": " "}, {"layer": "他", "body": "書く"},
             {"layer": "性格", "body": "文", "at": "x"}, {"layer": [], "body": "文"},
             {"layer": "事実", "body": "花"}, {"layer": "性格", "body": "文\r次"},
             {"layer": "性格"}, None,
-        )] + [("mem_recall", {"word": 2}), ("mem_recall", {"word": ""})]
+        )] + [("recall", {"word": 2}), ("recall", {"word": ""})]
         for result in self.exchange(calls):
             self.assertTrue(result["isError"])
             self.assertTrue(result["content"][0]["text"])
@@ -121,13 +121,15 @@ class FileTests(unittest.TestCase):
             write(store, "性格", "短く")
         cmd = [sys.executable, "-B", "-m", "mem.opencode"]
         base = json.loads(self.run_module(cmd).stdout)
-        server = base["mcp"]["servers"]["mernie"]
+        server = base["mcp"]["servers"]["mem"]
         self.assertEqual(server["type"], "local")
         self.assertEqual(server["command"], SERVER)
         self.assertEqual(Path(server["cwd"]), ROOT)
         self.assertEqual(Path(server["environment"]["MERNIE_HOME"]), self.home)
         [prompt] = base["instructions"]
-        self.assertIn("mem_recall", Path(prompt).read_text(encoding="utf-8"))
+        text = Path(prompt).read_text(encoding="utf-8")
+        self.assertIn("mem_write", text)
+        self.assertIn("mem_recall", text)
         injected = json.loads(self.run_module(cmd + ["--reinject"]).stdout)
         self.assertEqual(injected["instructions"][0], prompt)
         notes = Path(injected["instructions"][1])
