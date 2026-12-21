@@ -6,6 +6,7 @@ from typing import Mapping, Sequence
 
 END_SYSTEM = 10
 MIN_KEPT = 256  # The cache saves a tail at len(prompt) - 1.
+MAX_ROWS = 2048  # Largest state the engine can write or read.
 DSA_MASK = 0x40810204080
 
 
@@ -20,6 +21,8 @@ def dump_ids(frame: Sequence[int], memory: Sequence[int], padding: Sequence[int]
         prompt.extend(padding)
         if len(prompt) - 1 < MIN_KEPT:
             raise ValueError("insufficient padding for a kept tail")
+    if len(prompt) - 1 > MAX_ROWS:
+        raise ValueError(f"dump would exceed {MAX_ROWS} kept rows")
     if any(type(t) is not int or not 0 <= t < 2**32 for t in prompt):
         raise ValueError("expected unsigned 32-bit token IDs")
     return prompt, m

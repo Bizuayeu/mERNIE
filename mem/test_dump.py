@@ -37,6 +37,17 @@ class DumpTests(unittest.TestCase):
             self.assertEqual(n, m)
             self.assertEqual(sent, [2, 9] + text + [10] + ([42] if m == 255 else []))
 
+    def test_row_limit_before_and_after_padding(self):
+        for size in (2048, 2049):
+            for text, pad in (([7]*(size-1), []), ([7], [42]*(size-2))):
+                if size == 2048:
+                    sent, m = dump_ids([9], text, pad)
+                    self.assertEqual(len(sent) - 1, size)
+                    self.assertEqual(m, 1 + len(text))
+                else:
+                    with self.assertRaisesRegex(ValueError, "2048"):
+                        dump_ids([9], text, pad)
+
     def test_invalid_or_ambiguous_prompt(self):
         for frame, memory, pad in (([9], [8], []), ([10], [1], [3]*256),
                                    ([9], [10], [3]*256), ([9], [-1], [3]*256),

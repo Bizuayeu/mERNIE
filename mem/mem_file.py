@@ -4,8 +4,10 @@ import math
 from pathlib import Path
 import struct
 
+from .dump import MAX_ROWS
+
 HEADER = struct.Struct("<8s4I")
-MAX_ROWS, MAX_LAYERS = 2048, 64  # memory.zig decode limits
+MAX_LAYERS = 64
 LATENT, ROTATED = 512, 64  # ERNIE 5.5 MLA kv_lora and rope dimensions
 
 
