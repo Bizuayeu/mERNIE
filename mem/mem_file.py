@@ -70,6 +70,22 @@ class MemFile:
         return tuple(value / size for value in total)
 
 
+def trim(data: bytes, m: int) -> bytes:
+    """Keep the first m tokens and the first m rows of each layer in a MERNIEM1 dump."""
+    memory = MemFile.decode(data)
+    if type(m) is not int or not 0 < m <= memory.count:
+        raise ValueError("invalid trim length")
+    if m == memory.count:
+        return data
+    layers, width = len(memory.layers), memory.row_bytes
+    # Preserve the layer IDs, model identity, program digest and token prefix verbatim.
+    token_end = len(data) - len(memory.rows) - 4 * (memory.count - m)
+    head = HEADER.pack(b"MERNIEM1", m, layers, width, m)
+    stride = memory.count * width
+    rows = b"".join(memory.rows[i * stride:i * stride + m * width] for i in range(layers))
+    return head + data[HEADER.size:token_end] + rows
+
+
 class RowSimilarity:
     """One collection per prompt template. Keep only unit vectors, not dumps."""
     def __init__(self):
