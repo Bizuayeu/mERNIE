@@ -22,16 +22,17 @@ def status_report(status, local, site):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--site", type=Path, default=os.environ.get("MERNIE_SITE") or None)
+    parser.add_argument("--site", help="Explicit site file (defaults to MERNIE_SITE if set)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--status", action="store_true")
     mode.add_argument("--dry-run", action="store_true", help="check tokenization and dump limits locally")
     args = parser.parse_args(argv)
     try:
         with FileStore(memory_home(os.environ)) as store:
-            if args.site is None:
+            site_path = args.site if args.site is not None else os.environ.get("MERNIE_SITE", "")
+            if not site_path.strip():
                 raise ValueError("provide --site or MERNIE_SITE")
-            site = Site.read(args.site)
+            site = Site.read(Path(site_path))
             host = SshHost(site)
             if args.status or args.dry_run:
                 lines = current_lines(store.rows("notes"), store.rows("decisions"))

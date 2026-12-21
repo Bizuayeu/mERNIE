@@ -73,6 +73,18 @@ class TestClient(unittest.TestCase):
             self.assertIn("2048", result.reason)
         self.assertFalse(host.calls)
 
+    def test_missing_or_blank_site_never_opens_a_host(self):
+        for value in (None, "", "  "):
+            with self.subTest(value=value), patch.dict(os.environ, {"MERNIE_HOME": str(self.home)}), \
+                 patch("mem.apply.SshHost") as host, redirect_stdout(io.StringIO()) as output:
+                if value is None:
+                    os.environ.pop("MERNIE_SITE", None)
+                else:
+                    os.environ["MERNIE_SITE"] = value
+                self.assertNotEqual(main(["--status"]), 0)
+                self.assertIn("provide --site or MERNIE_SITE", output.getvalue())
+                host.assert_not_called()
+
     def test_writer_contention_stops_before_host(self):
         with FileStore(self.home), patch.dict(os.environ, {"MERNIE_HOME": str(self.home)}), \
              patch("mem.apply.SshHost") as host, redirect_stdout(io.StringIO()) as output:
