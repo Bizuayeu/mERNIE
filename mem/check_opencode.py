@@ -135,7 +135,7 @@ def check(launcher):
 
         def run(title, message, log_name):
             command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-File", str(script),
-                       "-Reinject", "run", "--auto", "--title", title, "--format", "json",
+                       "run", "--auto", "--title", title, "--format", "json",
                        message, "--log-level", "debug", "--print-logs"]
             with subprocess.Popen(command, cwd=directory, env=env, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as proc:
