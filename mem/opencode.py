@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import sys
 
-from .domain import Glossary, compose_memory, current_lines
 from .file_store import FileStore, memory_home
 
 
@@ -15,11 +14,7 @@ def settings(reinject: bool) -> dict:
     instructions = [str(package / "prompt.md")]
     with FileStore(home) as store:
         if reinject:
-            lines = current_lines(store.rows("notes"), store.rows("decisions"))
-            text = compose_memory(lines, Glossary([]))
-            snapshot = home / "reinject.md"
-            snapshot.write_bytes(text.encode("utf-8"))
-            instructions.append(str(snapshot))
+            instructions.append(str(store.refresh_snapshot()))
     server = {
         "type": "local", "cwd": str(package.parent),
         "command": [sys.executable, "-B", "-m", "mem.mcp_server"],

@@ -6,7 +6,7 @@ import sys
 
 from .domain import LAYERS
 from .file_store import FileStore, memory_home
-from .usecase import Store, recall, write
+from .usecase import recall, write
 
 
 def _schema(properties):
@@ -30,19 +30,18 @@ def _content(text, error=False):
     return {"content": [{"type": "text", "text": text}], "isError": error}
 
 
-def _call(store: Store, tool: dict, args):
+def _call(store: FileStore, tool: dict, args):
     required = tool["inputSchema"]["required"]
     if (not isinstance(args, dict) or set(args) != set(required)
             or not all(isinstance(v, str) and v.strip() for v in args.values())):
         return _content("Required non-empty text fields: " + ", ".join(required), True)
     try:
-        if tool["name"] == "write":
-            if args["layer"] not in LAYERS:
-                return _content("Unknown layer. Choose " + ", ".join(LAYERS), True)
-            write(store, args["layer"], args["body"])
-            return _content("記録しました。")
-        result = recall(store, args["word"])
-        return _content(json.dumps(asdict(result), ensure_ascii=False))
+        if tool["name"] == "recall":
+            result = recall(store, args["word"])
+            return _content(json.dumps(asdict(result), ensure_ascii=False))
+        if args["layer"] not in LAYERS:
+            return _content("Unknown layer. Choose " + ", ".join(LAYERS), True)
+        write(store, args["layer"], args["body"])
     except UnicodeError:
         return _content("Invalid UTF-8 text", True)
     except ValueError as exc:
@@ -50,12 +49,20 @@ def _call(store: Store, tool: dict, args):
     except OSError:
         return _content("Memory I/O failed. Check the logs before retrying.", True)
 
+    # The log is committed. A snapshot failure must not invite another write.
+    if args["layer"] in ("性格", "思考方式", "単語帳"):
+        try:
+            store.refresh_snapshot()
+        except (OSError, ValueError, RuntimeError):
+            return _content("記録しました。この会話への反映だけに失敗しました。再記録は不要です。")
+    return _content("記録しました。")
+
 
 def _error(request_id, code, message):
     return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
 
 
-def handle(store: Store, msg):
+def handle(store: FileStore, msg):
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
         return _error(None, -32600, "Invalid request")
     request_id = msg.get("id")

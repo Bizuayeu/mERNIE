@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from mem.file_store import FileStore, memory_home
 from mem.usecase import recall, write
@@ -126,6 +127,7 @@ class FileTests(unittest.TestCase):
         self.assertEqual(server["command"], SERVER)
         self.assertEqual(Path(server["cwd"]), ROOT)
         self.assertEqual(Path(server["environment"]["MERNIE_HOME"]), self.home)
+        self.assertFalse((self.home / "reinject.md").exists())
         [prompt] = base["instructions"]
         text = Path(prompt).read_text(encoding="utf-8")
         self.assertIn("mem_write", text)
@@ -134,7 +136,76 @@ class FileTests(unittest.TestCase):
         self.assertEqual(injected["instructions"][0], prompt)
         notes = Path(injected["instructions"][1])
         self.assertTrue(notes.is_relative_to(self.home))
-        self.assertEqual(notes.read_bytes(), "短く\n雨の時は待つ".encode())
+        self.assertEqual(notes.read_bytes(), "短く\n雨の時は待つ\n花".encode())
+
+    def test_reinject_creates_empty_snapshot(self):
+        cmd = [sys.executable, "-B", "-m", "mem.opencode", "--reinject"]
+        config = json.loads(self.run_module(cmd).stdout)
+        self.assertEqual(Path(config["instructions"][-1]).read_bytes(), b"")
+
+    def test_glossary_only_and_rename(self):
+        with FileStore(self.home) as store:
+            write(store, "単語帳", "花｜庭｜")
+        cmd = [sys.executable, "-B", "-m", "mem.opencode", "--reinject"]
+        self.assertEqual(self.run_module(cmd).returncode, 0)
+        snapshot = self.home / "reinject.md"
+        self.assertEqual(snapshot.read_bytes(), "花".encode())
+        [result] = self.exchange([("write", {"layer": "単語帳", "body": "蕾｜庭｜花"})])
+        self.assertFalse(result["isError"])
+        self.assertEqual(snapshot.read_bytes(), "蕾".encode())
+
+    def test_mcp_snapshot_matches_composed_memory(self):
+        from .domain import Glossary, compose_memory, current_lines
+
+        for kind, body in (("思考方式", "雨の時は待つ"), ("性格", "短く"), ("単語帳", "花｜庭｜")):
+            [reply] = self.exchange([("write", {"layer": kind, "body": body})])
+            self.assertFalse(reply["isError"])
+            with FileStore(self.home) as store:
+                lines = current_lines(store.rows("notes"), store.rows("decisions"))
+                expected = compose_memory(lines, Glossary(store.rows("words")))
+                self.assertEqual((self.home / "reinject.md").read_bytes(), expected.encode())
+
+    def test_failed_replace_preserves_previous_snapshot_and_committed_note(self):
+        snapshot = self.home / "reinject.md"
+        snapshot.write_bytes("前の写し".encode())
+        with FileStore(self.home) as store:
+            def fail(source, destination):
+                self.assertEqual(Path(source), self.home / "reinject.tmp")
+                self.assertEqual(Path(destination), snapshot)
+                self.assertEqual(Path(source).read_bytes(), "新しい行".encode())
+                self.assertEqual(len(store.rows("notes")), 1)
+                raise PermissionError("sharing violation")
+
+            with patch("os.replace", side_effect=fail) as replace:
+                result = self.write_result(store, "性格", "新しい行")
+                replace.assert_called_once()
+            self.assertFalse(result["isError"])
+            message = result["content"][0]["text"]
+            self.assertIn("記録しました", message)
+            self.assertIn("反映", message)
+            self.assertIn("失敗", message)
+            self.assertEqual(snapshot.read_bytes(), "前の写し".encode())
+            self.assertEqual(len(store.rows("notes")), 1)
+            self.assertFalse(self.write_result(store, "性格", "次の行")["isError"])
+            self.assertEqual(snapshot.read_bytes(), "新しい行\n次の行".encode())
+
+    def test_no_snapshot_on_fact_episode_or_failed_log(self):
+        snapshot = self.home / "reinject.md"
+        snapshot.write_bytes(b"previous")
+        with FileStore(self.home) as store, patch("os.replace") as replace:
+            for kind, body in (("事実", "花｜白｜夏｜係"), ("エピソード", "夏｜花｜喜び1｜咲いた｜水")):
+                self.assertFalse(self.write_result(store, kind, body)["isError"])
+            with patch.object(store, "append", side_effect=OSError("log failed")):
+                self.assertTrue(self.write_result(store, "性格", "短く")["isError"])
+            replace.assert_not_called()
+            self.assertEqual(snapshot.read_bytes(), b"previous")
+
+    @staticmethod
+    def write_result(store, kind, body):
+        from .mcp_server import handle
+
+        params = {"name": "write", "arguments": {"layer": kind, "body": body}}
+        return handle(store, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})["result"]
 
     def test_first_main_request_must_advertise_both_memory_tools(self):
         from .check_opencode import FirstRequest

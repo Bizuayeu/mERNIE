@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 from typing import Mapping
 
+from .domain import Glossary, compose_memory, current_lines
+
 LOGS = ("notes", "words", "facts", "episodes", "index", "recalls", "applied", "decisions")
 
 
@@ -90,6 +92,18 @@ class FileStore:
             file.flush()
             os.fsync(file.fileno())
         return offset
+
+    def refresh_snapshot(self) -> Path:
+        """Publish the current memory without exposing a partial file to readers."""
+        if self._lock is None:
+            raise RuntimeError("writer lock required")
+        lines = current_lines(self.rows("notes"), self.rows("decisions"))
+        text = compose_memory(lines, Glossary(self.rows("words")))
+        target = self.home / "reinject.md"
+        temporary = self.home / "reinject.tmp"
+        temporary.write_bytes(text.encode("utf-8"))
+        os.replace(temporary, target)
+        return target
 
     def rows(self, log: str) -> list[bytes]:
         path = self._path(log)
