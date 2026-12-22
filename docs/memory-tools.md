@@ -26,7 +26,7 @@ Each call takes a JSON object. All listed keys are required, use ASCII spelling 
 | `事実` | `対象｜内容｜日付｜誰が` | `青葉｜水曜に開く｜2025-05-01｜係` |
 | `エピソード` | `日付｜相手｜情動1〜3｜出来事｜詳細` | `2025-05-01｜花子｜喜び2｜開花｜水やりが効いた` |
 
-For a new term without a former name, keep the trailing separator, as in `若葉｜庭｜`. For a rename, keep the same target key. A successful write returns `記録しました。` in the MCP text content. Invalid arguments return `isError: true` with a reason and leave the records unchanged.
+For a new term without a former name, keep the trailing separator, as in `若葉｜庭｜`. For a rename, keep the same target key. A successful write returns `記録しました。` in the MCP text content. If the record is saved but `reinject.md` cannot be updated, the text says so and `isError` stays `false`. Do not repeat that call. Invalid arguments return `isError: true` with a reason and leave the records unchanged.
 
 ### `mem_recall`
 
@@ -96,4 +96,4 @@ Run the commands below from the repository root. Supply a private JSON file outs
 
 If capture, startup or verification fails after shutdown, the command attempts to restore the previous version once, or starts without memory if there was no previous version. It reports the failed step and leaves `applied.log` unchanged. If recovery also fails, it attempts to stop the service and reports both errors. If the initial shutdown itself fails, check the service state before retrying.
 
-OpenCode's optional reinjection mode writes the current personality and thinking rules to `reinject.md` for use as text instructions. It leaves the activation snapshot unchanged.
+`python -m mem.opencode --reinject` prints OpenCode settings that load `reinject.md` as text instructions. The file holds the current personality sentences, thinking rules and glossary names. The MCP server rewrites it after each write to those three layers, even when the settings do not load it. In local tests, OpenCode 2.5.0 noticed the new text during the session after a variable delay and kept it through compaction. Reinjection leaves the activation snapshot unchanged.
