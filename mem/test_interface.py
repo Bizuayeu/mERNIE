@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from mem.file_store import FileStore, memory_home
 from mem.usecase import recall, write
@@ -178,7 +178,7 @@ class FileTests(unittest.TestCase):
 
             with patch("os.replace", side_effect=fail), patch("time.sleep") as sleep:
                 result = self.write_result(store, "性格", "新しい行")
-                self.assertLessEqual(sum(call.args[0] for call in sleep.call_args_list), 2)
+                self.assertEqual(sleep.call_args_list, [call(0.1)] * 20)
             self.assertFalse(result["isError"])
             message = result["content"][0]["text"]
             self.assertIn("記録しました", message)
