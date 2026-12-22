@@ -176,9 +176,9 @@ class FileTests(unittest.TestCase):
                 self.assertEqual(len(store.rows("notes")), 1)
                 raise PermissionError("sharing violation")
 
-            with patch("os.replace", side_effect=fail) as replace:
+            with patch("os.replace", side_effect=fail), patch("time.sleep") as sleep:
                 result = self.write_result(store, "性格", "新しい行")
-                replace.assert_called_once()
+                self.assertLessEqual(sum(call.args[0] for call in sleep.call_args_list), 2)
             self.assertFalse(result["isError"])
             message = result["content"][0]["text"]
             self.assertIn("記録しました", message)
@@ -188,6 +188,20 @@ class FileTests(unittest.TestCase):
             self.assertEqual(len(store.rows("notes")), 1)
             self.assertFalse(self.write_result(store, "性格", "次の行")["isError"])
             self.assertEqual(snapshot.read_bytes(), "新しい行\n次の行".encode())
+
+    def test_snapshot_waits_for_a_reader_to_close(self):
+        busy = [PermissionError("sharing violation")] * 5
+        real = os.replace
+
+        def replace(source, destination):
+            if busy:
+                raise busy.pop()
+            real(source, destination)
+
+        with FileStore(self.home) as store, patch("os.replace", replace), patch("time.sleep"):
+            result = self.write_result(store, "性格", "短く")
+        self.assertEqual(result["content"][0]["text"], "記録しました。")
+        self.assertEqual((self.home / "reinject.md").read_bytes(), "短く".encode())
 
     def test_no_snapshot_on_fact_episode_or_failed_log(self):
         snapshot = self.home / "reinject.md"

@@ -1,6 +1,7 @@
 """Local, single-writer memory logs. Use FileStore as a context manager."""
 import os
 from pathlib import Path
+import time
 from typing import Mapping
 
 from .domain import Glossary, compose_memory, current_lines
@@ -102,6 +103,14 @@ class FileStore:
         target = self.home / "reinject.md"
         temporary = self.home / "reinject.tmp"
         temporary.write_bytes(text.encode("utf-8"))
+        # Windows refuses the replacement while OpenCode reads the target. The
+        # longest refusal seen on a busy PC was about 0.6 s, so wait up to 2 s.
+        for _ in range(20):
+            try:
+                os.replace(temporary, target)
+                return target
+            except PermissionError:
+                time.sleep(0.1)
         os.replace(temporary, target)
         return target
 
