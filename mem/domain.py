@@ -2,10 +2,13 @@
 from dataclasses import dataclass
 from hashlib import sha256
 from math import isfinite
+import re
 from typing import Callable, Iterable, Iterator, NamedTuple, Sequence
 
 SEP = "｜"
 LAYERS = ("性格", "思考方式", "単語帳", "事実", "エピソード")
+# cc-defer: A plain pattern for a sentence that gives a name. Use a record of its own if it misses real sentences.
+NAMING = re.compile("名(?:前)?[はをが]|名乗|^(?:私|わたし|僕|俺|あなた)は")
 
 
 def field(value: str) -> str:
@@ -180,6 +183,10 @@ def read_all(rows: Sequence[bytes], key: str, glossary: Glossary) -> Iterator[In
 def compose_memory(lines: Sequence[Line], glossary: Glossary) -> str:
     texts = [line.text for kind in ("性格", "思考方式") for line in lines if line.kind == kind]
     return "\n".join([*texts, *glossary.names])
+
+
+def has_name(lines: Iterable[Line]) -> bool:
+    return any(line.kind == "性格" and NAMING.search(line.text) for line in lines)
 
 
 def memory_version(text: str) -> str:

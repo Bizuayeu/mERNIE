@@ -3,7 +3,7 @@ import hashlib
 import unittest
 from datetime import datetime
 
-from mem.domain import Glossary, Index, read_first
+from mem.domain import Glossary, Index, Line, has_name, read_first
 from mem.usecase import apply, recall, write
 
 
@@ -63,6 +63,12 @@ class MemoryTests(unittest.TestCase):
         write(self.store, kind, body, **options)
         for log, prefix in before.items():
             self.assertTrue(self.store.logs[log].startswith(prefix))
+
+    def test_personality_sentence_that_gives_a_name(self):
+        for text, want in (("私は青葉。係の者。", True), ("名は青葉", True), ("名前を青葉とする", True), ("青葉と名乗る", True),
+                           ("短く答える", False), ("敬語は使わない", False), ("相手の名前で呼びかける", False)):
+            self.assertEqual(has_name([Line("性格", text)]), want, text)
+        self.assertFalse(has_name([Line("思考方式", "名は青葉")]))
 
     def test_latest_fact_and_every_matching_episode_newest_first(self):
         old = "春｜朝｜2025-02-01｜係"

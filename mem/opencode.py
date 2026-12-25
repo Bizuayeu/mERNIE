@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 
+from .domain import current_lines, has_name
 from .file_store import WAIT, FileStore, memory_home
 
 
@@ -14,7 +15,10 @@ def settings(reinject: bool) -> dict:
     instructions = [str(package / "prompt.md")]
     with FileStore(home, WAIT) as store:
         if reinject:
-            instructions += [str(package / "name.md"), str(store.refresh_snapshot())]
+            # Beside a personality that has a name, the default name gets mixed into replies.
+            if not has_name(current_lines(store.rows("notes"), store.rows("decisions"))):
+                instructions.append(str(package / "name.md"))
+            instructions.append(str(store.refresh_snapshot()))
     server = {
         "type": "local", "cwd": str(package.parent),
         "command": [sys.executable, "-B", "-m", "mem.mcp_server"],

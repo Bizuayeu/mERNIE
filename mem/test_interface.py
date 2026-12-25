@@ -202,6 +202,14 @@ class FileTests(unittest.TestCase):
         self.assertTrue(notes.is_relative_to(self.home))
         self.assertEqual(notes.read_bytes(), "短く\n雨の時は待つ\n花".encode())
 
+    def test_default_name_is_left_out_once_the_personality_has_one(self):
+        cmd = [sys.executable, "-B", "-m", "mem.opencode", "--reinject"]
+        for text, default in (("敬語は使わない", True), ("名は青葉", False)):
+            with FileStore(self.home) as store:
+                write(store, "性格", text)
+            names = [Path(p).name for p in json.loads(self.run_module(cmd).stdout)["instructions"]]
+            self.assertEqual("name.md" in names, default, text)
+
     def test_reinject_creates_empty_snapshot(self):
         cmd = [sys.executable, "-B", "-m", "mem.opencode", "--reinject"]
         config = json.loads(self.run_module(cmd).stdout)
