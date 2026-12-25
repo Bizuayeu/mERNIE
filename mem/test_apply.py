@@ -6,13 +6,15 @@ import json
 import os
 from pathlib import Path
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from mem.apply import main, status_report
 from mem.engine import EngineV0, load_tokenizer
-from mem.file_store import FileStore
+from mem.file_store import FileStore, conversation, no_conversations
 from mem.site import Site
 from mem.ssh_host import SshHost
 from mem.test_reload import FakeHost, OLD, NEW
@@ -91,6 +93,33 @@ class TestClient(unittest.TestCase):
             self.assertNotEqual(main(["--site", str(self.config)]), 0)
             self.assertIn("writer", output.getvalue())
             host.assert_not_called()
+
+    def test_open_conversation_stops_only_the_reload(self):
+        host = FakeHost()
+        with FileStore(self.home) as store:
+            write(store, "性格", "文")
+        with conversation(self.home), patch.dict(os.environ, {"MERNIE_HOME": str(self.home)}), \
+             patch("mem.engine.load_tokenizer", return_value=lambda text: [55]), \
+             patch("mem.apply.SshHost", return_value=host):
+            for option, stopped in ((["--status"], False), (["--dry-run"], False), ([], True)):
+                with self.subTest(option=option), redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(main([*option, "--site", str(self.config)]) != 0, stopped)
+                    self.assertEqual("conversation" in output.getvalue(), stopped)
+        self.assertEqual(host.calls, ["status"])
+
+    def test_conversations_share_and_a_reload_is_alone(self):
+        child = [sys.executable, "-B", "-c", "import sys; from pathlib import Path; from mem.file_store import *\n"
+                 "with globals()[sys.argv[1]](Path(sys.argv[2])): pass"]
+        def other(name):
+            return subprocess.run([*child, name, str(self.home)], cwd=Path(__file__).resolve().parents[1],
+                                  capture_output=True).returncode == 0
+        with conversation(self.home):
+            self.assertTrue(other("conversation"))
+            self.assertFalse(other("no_conversations"))
+        with no_conversations(self.home):
+            self.assertFalse(other("conversation"))
+            self.assertFalse(other("no_conversations"))
+        self.assertTrue(other("no_conversations"))
 
     def test_dry_run_never_opens_a_session(self):
         with FileStore(self.home) as store:

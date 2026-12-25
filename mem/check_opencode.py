@@ -131,7 +131,7 @@ def check(launcher):
                        stdout=subprocess.DEVNULL, check=True)
 
         def snapshot():
-            return {p.name: p.read_bytes() for p in data.iterdir() if p.is_file()}
+            return {p.name: p.read_bytes() for p in data.iterdir() if p.suffix != ".lock"}
 
         def run(title, message, log_name):
             command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-File", str(script),

@@ -1,4 +1,5 @@
-"""Local, single-writer memory logs. Use FileStore as a context manager."""
+"""Local memory logs, one writer at a time. Use FileStore as a context manager."""
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import time
@@ -7,6 +8,9 @@ from typing import Mapping
 from .domain import Glossary, compose_memory, current_lines
 
 LOGS = ("notes", "words", "facts", "episodes", "index", "recalls", "applied", "decisions")
+# Seconds to wait for another writer. One tool call holds the lock for little more
+# than the 2 s that refresh_snapshot may spend on a reader.
+WAIT = 3.0
 
 
 def memory_home(env: Mapping[str, str]) -> Path:
@@ -37,30 +41,64 @@ def _check_tail(file) -> int:
     return size
 
 
+@contextmanager
+def _hold(home: Path, alone: bool, refusal: str):
+    home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (home / "conversations.lock").open("a+b") as file:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                # No shared locks here: each process takes the byte at its own ID, a reload takes them all.
+                file.seek(0 if alone else os.getpid())
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 2**31 - 1 if alone else 1)
+            else:
+                import fcntl
+                fcntl.flock(file, (fcntl.LOCK_EX if alone else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RuntimeError(refusal) from exc
+        yield
+
+
+def conversation(home: Path):
+    """Held by each MCP server while it runs. OpenCode keeps one per working directory."""
+    return _hold(home, False, "A memory reload is running. Start the conversation after it ends.")
+
+
+def no_conversations(home: Path):
+    """Held while the serving memory is replaced, which would cut an open conversation."""
+    return _hold(home, True, "Close the mERNIE conversation first: applying memory restarts serving.")
+
+
 class FileStore:
     """The OS releases the writer lock on close, including after a crash.
 
     A fact or episode is flushed before its index entry. A crash in between
     leaves an unindexed body that recall cannot reach. Never rewrite that tail.
     """
-    def __init__(self, home: Path):
+    def __init__(self, home: Path, wait: float = 0.0):
         self.home = home
+        self.wait = wait
         self._lock = None
 
     def __enter__(self):
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
         lock = (self.home / "writer.lock").open("a+b")
-        try:
-            if os.name == "nt":
-                import msvcrt
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            lock.close()
-            raise RuntimeError("Cannot acquire mERNIE writer lock. Close the other writer first.") from exc
+        deadline = time.monotonic() + self.wait
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if time.monotonic() >= deadline:
+                    lock.close()
+                    raise RuntimeError("Cannot acquire mERNIE writer lock. Close the other writer first.") from exc
+                time.sleep(0.02)
         try:
             for log in LOGS:
                 path = self._path(log)

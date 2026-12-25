@@ -58,7 +58,7 @@ Read the index from the bottom up. Return the first matching fact and every matc
 
 ## Storage and recovery
 
-`MERNIE_HOME` defaults to `~/.mernie` when unset, empty or blank. To change it, set an absolute directory outside the repository. Treat it as private conversation data. Only one writer can hold `writer.lock` per directory. While a chat holds the lock, `mem.apply` exits before contacting the service, including in status mode. Close the chat to release the lock and use the same memory directory for the command.
+`MERNIE_HOME` defaults to `~/.mernie` when unset, empty or blank. To change it, set an absolute directory outside the repository. Treat it as private conversation data. Each tool call holds `writer.lock` only while it runs, so several MCP servers can share a directory. OpenCode starts one for each working directory, and a session that moves needs the second while the first is still up. A call that cannot get the lock within about three seconds reports that nothing was recorded. Every MCP server also marks `conversations.lock` for as long as it runs. Applying memory restarts serving, so `mem.apply` exits before contacting the service while any chat on that directory is open. `--status` and `--dry-run` work alongside a chat.
 
 The following UTF-8 logs are append-only. Each row ends with one LF. Times default to UTC in ISO 8601 format. The date in a body is supplied by the caller.
 

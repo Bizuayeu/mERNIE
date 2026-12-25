@@ -1,12 +1,13 @@
 """Apply memory separately from chat: python -m mem.apply --site FILE [--status | --dry-run]."""
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
 
 from .domain import Glossary, compose_memory, current_lines, memory_version
 from .engine import EngineV0
-from .file_store import FileStore, memory_home
+from .file_store import WAIT, FileStore, memory_home, no_conversations
 from .site import Site
 from .ssh_host import SshHost
 from .usecase import apply, prepare_prompts, verify_status
@@ -28,7 +29,8 @@ def main(argv=None):
     mode.add_argument("--dry-run", action="store_true", help="check tokenization and dump limits locally")
     args = parser.parse_args(argv)
     try:
-        with FileStore(memory_home(os.environ)) as store:
+        home = memory_home(os.environ)
+        with nullcontext() if args.status or args.dry_run else no_conversations(home), FileStore(home, WAIT) as store:
             site_path = args.site if args.site is not None else os.environ.get("MERNIE_SITE", "")
             if not site_path.strip():
                 raise ValueError("provide --site or MERNIE_SITE")

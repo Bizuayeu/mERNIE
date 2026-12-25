@@ -1,4 +1,6 @@
 """Exercise the same append-only logs through a real stdio client and server."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -57,6 +59,52 @@ class FileTests(unittest.TestCase):
             self.assertNotEqual(blocked.returncode, 0)
             self.assertIn(b"writer", blocked.stderr)
         self.assertEqual(self.run_module(SERVER).returncode, 0)
+
+    def server(self):
+        """A live MCP server, as OpenCode keeps one for each working directory."""
+        process = subprocess.Popen(SERVER, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   env={**os.environ, "MERNIE_HOME": str(self.home)})
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.stdin.close)
+
+        def request(method, **params):
+            process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode() + b"\n")
+            process.stdin.flush()
+            return json.loads(process.stdout.readline())["result"]
+
+        request("ping")
+        return lambda layer, body: request("tools/call", name="write", arguments={"layer": layer, "body": body})
+
+    def test_two_live_servers_write_the_same_memory(self):
+        first, second = self.server(), self.server()
+        with ThreadPoolExecutor(2) as pool:
+            jobs = [pool.submit(lambda call, name: [call("事実", f"{name}{i}｜赤｜春｜係") for i in range(15)], *pair)
+                    for pair in ((first, "花"), (second, "鳥"))]
+            results = [r for job in jobs for r in job.result()]
+        self.assertFalse([r for r in results if r["isError"]])
+        with FileStore(self.home) as store:
+            self.assertEqual(len(store.rows("facts")), 30)
+            for name in ("花", "鳥"):
+                for i in range(15):
+                    self.assertEqual(recall(store, f"{name}{i}").fact, f"{name}{i}｜赤｜春｜係")
+
+    def test_busy_memory_fails_the_call_and_keeps_the_server(self):
+        call = self.server()
+        with FileStore(self.home):
+            busy = call("性格", "短く")
+        self.assertTrue(busy["isError"])
+        self.assertIn("記録していません", busy["content"][0]["text"])
+        self.assertFalse((self.home / "notes.log").exists())
+        self.assertFalse(call("性格", "短く")["isError"])
+
+    def test_damage_after_start_fails_the_call(self):
+        call = self.server()
+        (self.home / "index.log").write_bytes(b"unfinished")
+        failed = call("性格", "短く")
+        self.assertTrue(failed["isError"])
+        self.assertIn("index.log", failed["content"][0]["text"])
+        self.assertFalse((self.home / "notes.log").exists())
 
     def test_unfinished_tail_blocks_start_and_append(self):
         log = self.home / "index.log"
@@ -219,7 +267,7 @@ class FileTests(unittest.TestCase):
         from .mcp_server import handle
 
         params = {"name": "write", "arguments": {"layer": kind, "body": body}}
-        return handle(store, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})["result"]
+        return handle(lambda: nullcontext(store), {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})["result"]
 
     def test_first_main_request_must_advertise_both_memory_tools(self):
         from .check_opencode import FirstRequest

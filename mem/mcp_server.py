@@ -5,7 +5,7 @@ import os
 import sys
 
 from .domain import LAYERS
-from .file_store import FileStore, memory_home
+from .file_store import WAIT, FileStore, conversation, memory_home
 from .usecase import recall, write
 
 
@@ -62,7 +62,20 @@ def _error(request_id, code, message):
     return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
 
 
-def handle(store: FileStore, msg):
+def _locked_call(open_store, tool: dict, args):
+    """Hold the writer lock for this call only, so that another server can write between calls."""
+    try:
+        with open_store() as store:
+            return _call(store, tool, args)
+    except RuntimeError:
+        return _content("ほかの会話が記憶を使用中のため、何も記録していません。少し後でもう一度呼んでください。", True)
+    except ValueError as exc:
+        return _content(str(exc), True)
+    except OSError:
+        return _content("Memory I/O failed. Check the logs before retrying.", True)
+
+
+def handle(open_store, msg):
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
         return _error(None, -32600, "Invalid request")
     request_id = msg.get("id")
@@ -87,21 +100,28 @@ def handle(store: FileStore, msg):
         tool = next((t for t in TOOLS if t["name"] == params.get("name")), None)
         if tool is None:
             return _error(request_id, -32602, "Unknown tool")
-        result = _call(store, tool, params.get("arguments"))
+        result = _locked_call(open_store, tool, params.get("arguments"))
     else:
         return _error(request_id, -32601, "Method not found")
     return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
 
 def main():
-    with FileStore(memory_home(os.environ)) as store:
+    home = memory_home(os.environ)
+
+    def open_store():
+        return FileStore(home, WAIT)
+
+    with conversation(home):
+        with open_store():
+            pass  # Refuse to start on a damaged log.
         for line in sys.stdin.buffer:
             try:
                 msg = json.loads(line)
             except ValueError:
                 reply = _error(None, -32700, "Parse error")
             else:
-                reply = handle(store, msg)
+                reply = handle(open_store, msg)
             if reply is not None:
                 sys.stdout.buffer.write(json.dumps(reply).encode() + b"\n")
                 sys.stdout.buffer.flush()

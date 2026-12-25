@@ -5,14 +5,14 @@ import os
 from pathlib import Path
 import sys
 
-from .file_store import FileStore, memory_home
+from .file_store import WAIT, FileStore, memory_home
 
 
 def settings(reinject: bool) -> dict:
     package = Path(__file__).resolve().parent
     home = memory_home(os.environ)
     instructions = [str(package / "prompt.md")]
-    with FileStore(home) as store:
+    with FileStore(home, WAIT) as store:
         if reinject:
             instructions.append(str(store.refresh_snapshot()))
     server = {
