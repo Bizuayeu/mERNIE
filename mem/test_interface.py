@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import call, patch
 
-from mem.file_store import FileStore, memory_home
+from mem.file_store import FileStore, conversation, memory_home
 from mem.usecase import recall, write
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,6 +34,19 @@ class FileTests(unittest.TestCase):
                 memory_home({"MERNIE_HOME": path})
             self.assertIn("MERNIE_HOME", str(error.exception))
             self.assertIn(repr(path), str(error.exception))
+
+    @unittest.skipUnless(os.name == "nt", "Windows access lists")
+    def test_new_directory_inherits_its_parents_access(self):
+        # Python turns mode 0o700 into an owner-only list. Files written from an elevated shell
+        # belong to Administrators, so the same user could not read them from a normal one.
+        for number, make in enumerate((FileStore, conversation)):
+            home = self.home / str(number)
+            with make(home):
+                pass
+            listing = subprocess.run(["icacls", str(home)], capture_output=True).stdout
+            rules = [line for line in listing.splitlines() if b":(" in line]
+            self.assertTrue(rules)
+            self.assertFalse([rule for rule in rules if b"(I)" not in rule])
 
     def test_bytes_offsets_and_restart(self):
         with FileStore(self.home) as store:

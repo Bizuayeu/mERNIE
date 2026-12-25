@@ -41,9 +41,14 @@ def _check_tail(file) -> int:
     return size
 
 
+def _make(home: Path):
+    # Private on POSIX. On Windows a mode would replace the profile's access list, so inherit that one.
+    home.mkdir(parents=True, exist_ok=True, **({} if os.name == "nt" else {"mode": 0o700}))
+
+
 @contextmanager
 def _hold(home: Path, alone: bool, refusal: str):
-    home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _make(home)
     with (home / "conversations.lock").open("a+b") as file:
         try:
             if os.name == "nt":
@@ -81,7 +86,7 @@ class FileStore:
         self._lock = None
 
     def __enter__(self):
-        self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
+        _make(self.home)
         lock = (self.home / "writer.lock").open("a+b")
         deadline = time.monotonic() + self.wait
         while True:
