@@ -161,6 +161,26 @@ class TestClient(unittest.TestCase):
             self.assertIn("mismatch", output.getvalue())
             self.assertEqual(host.calls, ["status"])
 
+    def test_applied_version_is_loaded_again_unless_it_is_the_one_serving(self):
+        text = "文"
+        version = hashlib.sha256(text.encode()).hexdigest()
+        with FileStore(self.home) as store:
+            write(store, "性格", text)
+            store.append("applied", (version + "｜2026-01-01T00:00:00+00:00\n").encode())
+        for case, running, current, state in (("serving", True, version, "unchanged"),
+                                              ("stopped", False, version, "applied"),
+                                              ("another home", True, OLD.version, "applied")):
+            host = FakeHost(Current(current, OLD.sha256, OLD.rows))
+            if not running:
+                host.running, host.ready = False, None
+            with self.subTest(case=case), patch.dict(os.environ, {"MERNIE_HOME": str(self.home)}), \
+                 patch("mem.engine.load_tokenizer", return_value=lambda text: [55]), \
+                 patch("mem.apply.SshHost", return_value=host), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(["--site", str(self.config)]), 0, output.getvalue())
+                self.assertEqual(json.loads(output.getvalue())["state"], state)
+                self.assertEqual(("up", version) in host.calls, state == "applied")
+                self.assertEqual((host.running, host.current.version), (True, version))
+
     def test_status_mismatch_is_explicit(self):
         host = FakeHost()
         host.current = NEW

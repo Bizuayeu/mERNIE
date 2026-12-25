@@ -272,14 +272,15 @@ class ApplyResult:
 
 
 def apply(store: Store, engine: Engine, *, similarity: Similarity | None = None,
-          threshold: float | None = None) -> ApplyResult:
+          threshold: float | None = None, again: bool = False) -> ApplyResult:
+    """Load the local memory; `again` loads it even when it was the last version applied."""
     lines = _resolve(store, similarity, threshold)
     text = compose_memory(lines, Glossary(store.rows("words")))
     if not text:
         return ApplyResult()
     version = memory_version(text)
     applied = store.rows("applied")
-    if applied and decode(applied[-1])[0] == version:
+    if applied and decode(applied[-1])[0] == version and not again:
         return ApplyResult()
 
     rows = engine.count_rows(text)

@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 
-from .domain import Glossary, compose_memory, current_lines, memory_version
+from .domain import Glossary, compose_memory, current_lines, decode, memory_version
 from .engine import EngineV0
 from .file_store import WAIT, FileStore, memory_home, no_conversations
 from .site import Site
@@ -50,13 +50,17 @@ def main(argv=None):
                     with host.lock():
                         result = status_report(host.status(), local, site)
             else:
-                outcome = apply(store, EngineV0(site, host))
+                # The log tells what this home applied last, not what the hosts serve now.
+                applied, again = store.rows("applied"), False
+                if applied:
+                    with host.lock():
+                        status = host.status()
+                    verify_status(status, site.ready)
+                    again = not (status.running and status.current
+                                 and status.current.version == decode(applied[-1])[0])
+                outcome = apply(store, EngineV0(site, host), again=again)
                 if outcome.reason:
                     raise ValueError(outcome.reason)
-                # A local no-op still needs to detect an out-of-band server restart.
-                if outcome.version is None and store.rows("applied"):
-                    with host.lock():
-                        verify_status(host.status(), site.ready)
                 result = dict(state="applied" if outcome.version else "unchanged", version=outcome.version)
         print(json.dumps(result))
         return 0
