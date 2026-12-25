@@ -14,7 +14,7 @@ def settings(reinject: bool) -> dict:
     instructions = [str(package / "prompt.md")]
     with FileStore(home, WAIT) as store:
         if reinject:
-            instructions.append(str(store.refresh_snapshot()))
+            instructions += [str(package / "name.md"), str(store.refresh_snapshot())]
     server = {
         "type": "local", "cwd": str(package.parent),
         "command": [sys.executable, "-B", "-m", "mem.mcp_server"],

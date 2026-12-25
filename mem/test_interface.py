@@ -194,8 +194,11 @@ class FileTests(unittest.TestCase):
         self.assertIn("mem_write", text)
         self.assertIn("mem_recall", text)
         injected = json.loads(self.run_module(cmd + ["--reinject"]).stdout)
-        self.assertEqual(injected["instructions"][0], prompt)
-        notes = Path(injected["instructions"][1])
+        # The name line reads the personality in the context, so a memory in the tensor goes without it.
+        self.assertNotIn("mERNIE", text)
+        first, name, notes = map(Path, injected["instructions"])
+        self.assertEqual(first, Path(prompt))
+        self.assertIn("mERNIE", name.read_text(encoding="utf-8"))
         self.assertTrue(notes.is_relative_to(self.home))
         self.assertEqual(notes.read_bytes(), "短く\n雨の時は待つ\n花".encode())
 

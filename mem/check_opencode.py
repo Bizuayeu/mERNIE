@@ -164,7 +164,7 @@ def check(launcher):
             raise RuntimeError("OpenCode round trip failed, see fixture diagnostic.txt")
 
     config = json.loads((directory / "runtime/mernie.json").read_bytes())
-    if config["permission"]["bash"]["git push *"] != "deny" or len(config["instructions"]) != 2:
+    if config["permission"]["bash"]["git push *"] != "deny" or len(config["instructions"]) != 3:
         raise RuntimeError("unexpected launcher settings")
     with FileStore(data) as store:
         if not len(store.rows("facts")) == len(store.rows("recalls")) == 1:
