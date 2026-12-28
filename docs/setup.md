@@ -94,12 +94,12 @@ ssh gb10-b "mkdir -p -m 700 ~/.mernie-host"
 scp -p ~/.mernie-host/rank.key gb10-b:.mernie-host/rank.key
 ```
 
-**Find the direct link's names on each machine.** `ip -br addr` shows the interface that holds the link's address, and `rdma link` shows the adapter behind that interface (`link <adapter>/1 … netdev <interface>`).
+**Find the direct link's names on each machine.** `ip -br addr` shows the interface that holds the link's address, and `rdma link` shows the adapter behind that interface (`link <adapter>/1 … netdev <interface>`). On a GB10 system one cable shows up twice, for example as `rocep1s0f1` on `enp1s0f1np1` and as `roceP2p1s0f1` on `enP2p1s0f1np1`. Name the interface that holds rank 0's address, and both adapters with a comma between them.
 
 **Set these on both machines**, each with its own interface and adapter. This is the set we run with. We have not tested every variable on its own.
 
 ```
-export NCCL_SOCKET_IFNAME=<interface> NCCL_IB_HCA=<adapter> TF_TP_ROCE_HCA=<adapter>
+export NCCL_SOCKET_IFNAME=<interface> NCCL_IB_HCA=<adapter>,<its twin> TF_TP_ROCE_HCA=<adapter>,<its twin>
 export NCCL_IB_GID_INDEX=3 NCCL_RUNTIME_CONNECT=0 NCCL_CUMEM_ENABLE=0 NCCL_CUMEM_HOST_ENABLE=0
 ```
 
