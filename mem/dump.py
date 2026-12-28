@@ -105,6 +105,12 @@ class ReadySettings:
                 raise ValueError(f"{name}={raw!r}: {exc}") from exc
         return cls(**values)
 
+    def env(self) -> dict[str, str]:
+        """The engine's variables that ask for these settings."""
+        layers = ",".join(str(bit) for bit in range(self.mask.bit_length()) if self.mask >> bit & 1)
+        return {"TF_ERNIE55_MEMORY_MERGE": self.merge, "TF_ERNIE55_MEMORY_ALPHA": repr(self.alpha),
+                "TF_ERNIE55_MEMORY_LAYERS": layers}
+
     def expected(self, rows: int, sha256: str) -> ReadyLine:
         return ReadyLine(rows, sha256.lower(), self.mask, self.alpha, rows, self.merge)
 

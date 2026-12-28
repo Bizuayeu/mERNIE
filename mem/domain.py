@@ -8,7 +8,9 @@ from typing import Callable, Iterable, Iterator, NamedTuple, Sequence
 SEP = "｜"
 LAYERS = ("性格", "思考方式", "単語帳", "事実", "エピソード")
 # cc-defer: A plain pattern for a sentence that gives a name. Use a record of its own if it misses real sentences.
-NAMING = re.compile("名(?:前)?[はをが]|名乗|^(?:私|わたし|僕|俺|あなた)は")
+NAMING = re.compile(r"名(?:前)?[はをが]|名乗|^(?:私|わたし|僕|俺|あなた)は|\bname(?:'s| is)\b|\bcalled\b"
+                    r"|^(?:I am|I'm|You are|You're) ", re.IGNORECASE)
+DROP = "-"  # a note that takes back the last line with the same text
 
 
 def field(value: str) -> str:
@@ -89,7 +91,7 @@ def resolve_lines(
     """Replay frozen slots, then resolve each new note against the current prefix.
 
     One decision record covers a contiguous batch: first raw note index, then
-    one + or target slot per note. Replacements occupy no new slot.
+    one +, - or target slot per note. Replacements and drops occupy no new slot.
     """
     slots: list[str] = []
     for record in decisions:
@@ -112,6 +114,10 @@ def resolve_lines(
             slots.append(slot)
         if slot == "+":
             lines.append(line)
+        elif slot == DROP:
+            if line not in lines:
+                raise ValueError("a dropped note is not in the memory")
+            del lines[len(lines) - 1 - lines[::-1].index(line)]
         else:
             index = int(slot)
             if not 0 <= index < len(lines) or kind != "思考方式" or lines[index].kind != kind:

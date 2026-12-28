@@ -1,16 +1,38 @@
-# mERNIE memory tools
+# Memory tools
 
-The local MCP server can record memories and retrieve facts and episodes immediately. To load personality, thinking rules and glossary names as activations, run `python -m mem.apply` separately. When the assembled text changes, v0 restarts the service twice, first to capture the snapshot and then to serve it. The new memory takes effect at that second startup. Compaction and opening a chat do not trigger a reload.
+Two tools let the model write and look up memories during a chat. The same operations are available on the command line, without a chat.
 
-## Run the server
+| | In a chat | On the command line |
+|---|---|---|
+| Write | `mem_write` | `python -m mem.note add LAYER BODY` |
+| Look up a fact or an episode | `mem_recall` | `python -m mem.note recall WORD` |
+| See the current sentences | | `python -m mem.note list` |
+| Take back a sentence | Say so in the chat: the model writes the correction as a new sentence | `python -m mem.note drop NUMBER` |
 
-From the repository root, run `python -B -m mem.mcp_server` with an MCP stdio client. The server uses the Python standard library. [mem/prompt.md](../mem/prompt.md) is the canonical startup prompt. [mem/opencode.py](../mem/opencode.py) generates the MCP settings and instruction paths for OpenCode.
+When a written sentence reaches the model depends on the way you set it up. As text, it joins the same chat. As a tensor, it waits for the next [load](tensor-memory.md). Facts and episodes can be looked up at once in both.
 
-The MCP server advertises `write` and `recall`. OpenCode prefixes them with the configured server key `mem`, so the startup prompt and examples use `mem_write` and `mem_recall`. Other clients may apply a different prefix.
+## On the command line
 
-In our OpenCode tests, only the first launch with fresh XDG directories sometimes omitted the memory tools from the first model request. Increasing the MCP timeouts did not prevent this. After OpenCode connected to the memory server once, new conversations with the same XDG directories and server configuration included both tools from the first request, even in a different working directory.
+Run these from this repository's folder. Each prints one line of JSON.
 
-If the tools are missing, confirm the MCP connection and start a new conversation. Check the memory logs before repeating a write whose outcome is uncertain.
+```
+python -m mem.note add personality "短く答える"
+python -m mem.note add thinking "文章を直す時は、理由を一言添える"
+python -m mem.note add glossary "青葉｜庭｜若葉"
+python -m mem.note add fact "青葉｜水曜に開く｜2025-05-01｜係"
+python -m mem.note list
+python -m mem.note drop 0
+```
+
+`list` numbers the personality sentences and thinking rules from 0, and `drop` takes that number. The numbers after a dropped line move up, so list again before dropping another. Nothing is erased from the files: a drop is a new record that takes the sentence out of the memory. A glossary word can be renamed but not dropped, and a wrong fact is corrected by a newer one about the same subject.
+
+A new sentence does not replace an older one. If the two disagree, drop the older one.
+
+## In a chat
+
+[`python -m mem.chat`](setup.md#6-text-attach-the-memory) configures OpenCode with the tools and the startup instructions. For another client, run `python -B -m mem.mcp_server` from this repository's folder as an MCP server over stdio and load [mem/prompt.md](../mem/prompt.md) as instructions. The server needs only Python's standard library.
+
+The server itself calls the tools `write` and `recall`. OpenCode puts the server's key `mem` in front, so the prompt and the examples say `mem_write` and `mem_recall`. Another client may use another prefix.
 
 ## Arguments and results
 
@@ -58,7 +80,7 @@ Read the index from the bottom up. Return the first matching fact and every matc
 
 ## Storage and recovery
 
-`MERNIE_HOME` defaults to `~/.mernie` when unset, empty or blank. To change it, set an absolute directory outside the repository. Treat it as private conversation data. Each tool call holds `writer.lock` only while it runs, so several MCP servers can share a directory. OpenCode starts one for each working directory, and a session that moves needs the second while the first is still up. A call that cannot get the lock within about three seconds reports that nothing was recorded. Every MCP server also marks `conversations.lock` for as long as it runs. Applying memory restarts serving, so `mem.apply` exits before contacting the service while any chat on that directory is open. `--status` and `--dry-run` work alongside a chat.
+`MERNIE_HOME` defaults to `~/.mernie` when unset, empty or blank. To change it, set an absolute directory outside the repository. Treat it as private conversation data. Each tool call holds `writer.lock` only while it runs, so several MCP servers can share a directory. OpenCode starts one for each working directory, and a session that moves needs the second while the first is still up. A call that cannot get the lock within about three seconds reports that nothing was recorded. Every MCP server also marks `conversations.lock` for as long as it runs. Loading a tensor memory restarts the server, so `mem.apply` exits before contacting it while any chat on that directory is open. `--status` and `--dry-run` work alongside a chat.
 
 The following UTF-8 logs are append-only. Each row ends with one LF. Times default to UTC in ISO 8601 format. The date in a body is supplied by the caller.
 
@@ -71,29 +93,10 @@ The following UTF-8 logs are append-only. Each row ends with one LF. Times defau
 | `index.log` | `key｜log@byte_offset｜start_time` where the location is `facts@…` or `episodes@…` |
 | `recalls.log` | `time｜word` |
 | `applied.log` | `version｜time` appended only after the running service passes verification and the new version is marked current |
-| `decisions.log` | `first_note_index｜slot｜…` with one slot per consecutive note in the batch |
+| `decisions.log` | `first_note_index｜slot｜…` with one slot per consecutive note in the batch, written when a memory is loaded |
+
+In `notes.log`, the slot is `+` for a new sentence and `-` for a sentence taken back.
+
+Two more files are written for the model and can be deleted at any time: `reinject.md`, the current sentences as text, and `about.md`, a short description of how its memory works.
 
 Offsets and indices start at zero. The writer flushes the body before appending its index entry. An interruption between those writes leaves a complete body that recall cannot reach. If a nonempty log lacks a final LF, the store refuses to append to that tail. Preserve the files and inspect the incomplete record before recovery. Changing earlier bytes can invalidate later offsets.
-
-## Apply a memory version
-
-Run the commands below from the repository root. Supply a private JSON file outside the repository with `--site`, or set `MERNIE_SITE` to its path and omit `--site`. The explicit option takes precedence. Loading requires the private controller and compatible engine, plus the Python `tokenizers` package for local encoding. The MCP tools work independently.
-
-| Command | Effect |
-|---|---|
-| `python -m mem.apply --site SITE_FILE --dry-run` | Check the configured tokenizer, prompt size and padding locally. No connection or restart. |
-| `python -m mem.apply --site SITE_FILE --status` | Contact the service and compare `local` with `loaded`. The state is `current`, `stale` or `stopped`. A live snapshot that disagrees with the current record is an error. |
-| `python -m mem.apply --site SITE_FILE` | Apply a changed version. This interrupts serving, so coordinate with other users first. |
-
-### How the command decides what to load
-
-1. MCP writes notes as additions (`+`). The apply command replays previous decisions and processes new notes in order. A numeric slot replaces the thinking rule at that position in the current list, including personality entries when counting positions. The new sentence occupies only the old position.
-2. Compare the condition through the first `の時は` with earlier current conditions. Choose the highest similarity at or above the threshold. The earliest position wins ties. Without a condition, a similarity measure or a threshold, keep the addition. The threshold is the lowest same-situation score only when it strictly exceeds every different-situation score.
-3. Append the batch to `decisions.log` once all comparisons succeed. These decisions survive restarts, including additions made without a measure. A later load failure or capacity error leaves them in effect.
-4. Join personality sentences, thinking rules and current glossary names in that order with LF and no final newline. The SHA-256 of this UTF-8 text is the version. Empty text skips the restart. So does a match with the last entry in `applied.log`, provided the service is running that version; if the service is stopped or holds another version, the command loads the memory again. If there is a prior entry, the command checks the live state first. Use `--status` to see what is actually running.
-5. For a changed version, count the framed prompt tokens locally. If the request exceeds capacity, the command stops before interrupting the service. It never truncates the memory.
-6. Check the live state against the current record, stop the service and start a capture process. For short prompts, verify that two different fillers yield identical snapshots after trimming. Restart with the verified file and check its row count, file digest, layer mask, weight, query offset and merge mode before marking it current.
-
-If capture, startup or verification fails after shutdown, the command attempts to restore the previous version once, or starts without memory if there was no previous version. It reports the failed step and leaves `applied.log` unchanged. If recovery also fails, it attempts to stop the service and reports both errors. If the initial shutdown itself fails, check the service state before retrying.
-
-`python -m mem.opencode --reinject` prints OpenCode settings that load `reinject.md` as text instructions. If no personality sentence gives a name, they also load [mem/name.md](../mem/name.md), which tells the model that its default name is mERNIE. The launcher makes that choice at startup because the line, left beside a personality with a name, mixed both names into replies. Without `--reinject` the line is never loaded, so if you serve the memory as activations, record the name as a personality sentence. `reinject.md` holds the current personality sentences, thinking rules and glossary names. The MCP server rewrites it after each write to those three layers, even when the settings do not load it. In local tests, OpenCode 2.5.0 noticed the new text during the session after a variable delay and kept it through compaction. Reinjection leaves the activation snapshot unchanged.

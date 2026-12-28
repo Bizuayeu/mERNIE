@@ -1,13 +1,19 @@
-"""One locked SSH session. Only the validated script path reaches the remote shell."""
+"""One locked SSH session. Only the validated path of host/serve.py reaches the remote shell."""
 from contextlib import contextmanager
 from dataclasses import asdict
 from hashlib import sha256
 import json
 import subprocess
+import sys
 
 from .dump import MAX_ROWS, ReadyLine
-from .site import Site, digest
+from .site import Site, code_sha, digest
 from .usecase import Current, DumpResult, HostStatus
+
+
+# Each of these can take minutes, so say on stderr what is going on.
+SLOW = {"down": "stopping the server", "dump": "capturing the memory: the server starts once for it, then stops",
+        "up": "starting the server"}
 
 
 def current_record(version, sha256, rows):
@@ -24,12 +30,13 @@ class SshHost:
     @contextmanager
     def lock(self):
         remote = self.site.remote
-        argv = ["ssh", "-F", str(self.site.ssh_config), "-o", "BatchMode=yes", "-T",
-                remote.rank0, "python3", "-B", remote.script, "lock"]
+        config = ["-F", str(self.site.ssh_config)] if self.site.ssh_config else []
+        argv = ["ssh", *config, "-o", "BatchMode=yes", "-T",
+                remote.rank0, "python3", "-B", remote.repo + "/host/serve.py", "lock"]
         with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
             self._process = process
             try:
-                self._call("lock", config=asdict(remote))
+                self._call("lock", config=remote.wire(), memory=asdict(self.site.ready), code=code_sha())
                 yield
             finally:
                 self._process = None
@@ -39,6 +46,8 @@ class SshHost:
         p = self._process
         if p is None:
             raise RuntimeError("host lock required")
+        if command in SLOW:
+            print(f"mERNIE: {SLOW[command]}", file=sys.stderr, flush=True)
         request = json.dumps({"argv": [command, *args], **body}, allow_nan=False)
         p.stdin.write(request.encode() + b"\n")
         p.stdin.flush()

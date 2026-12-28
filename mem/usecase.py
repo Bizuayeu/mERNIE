@@ -5,7 +5,7 @@ import re
 from typing import ContextManager, Protocol, Sequence
 
 from .domain import (
-    Fact, Glossary, Index, Line, SEP, Word, compose_memory, decode, encode,
+    DROP, Fact, Glossary, Index, Line, SEP, Word, compose_memory, decode, encode,
     field, memory_version, parse, read_all, read_first, resolve_lines,
 )
 from .dump import MIN_KEPT, ReadyLine, ReadySettings, dump_ids, ready_ok
@@ -242,6 +242,16 @@ def write(store: Store, kind: str, body: str, *, at: str | None = None,
     key = Glossary(store.rows("words")).key(name)
     offset = store.append(log, encode(start, *entry))
     store.append("index", Index(key, log, offset, start).record())
+
+
+def forget(store: Store, number: int, *, at: str | None = None) -> Line:
+    """Take back one personality sentence or thinking rule by its place in the current list."""
+    lines = resolve_lines(store.rows("notes"), store.rows("decisions"))[0]
+    if not 0 <= number < len(lines):
+        raise ValueError(f"no line {number}, the memory has {len(lines)}")
+    line = lines[number]
+    store.append("notes", encode(_timestamp(at), line.kind, DROP, line.text))
+    return line
 
 
 @dataclass(frozen=True)

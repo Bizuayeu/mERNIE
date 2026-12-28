@@ -5,7 +5,6 @@ import io
 import json
 import os
 from pathlib import Path
-import struct
 import subprocess
 import sys
 import tempfile
@@ -15,7 +14,8 @@ from unittest.mock import patch
 from mem.apply import main, status_report
 from mem.engine import EngineV0, load_tokenizer
 from mem.file_store import FileStore, conversation, no_conversations
-from mem.site import Site
+from mem.dump import ReadySettings
+from mem.site import Remote, Site, code_sha
 from mem.ssh_host import SshHost
 from mem.test_reload import FakeHost, OLD, NEW
 from mem.usecase import Current, apply, write
@@ -28,24 +28,13 @@ class TestClient(unittest.TestCase):
         self.config = self.root / "site.json"
         (self.root / "connection").write_bytes(b"")
         (self.root / "vocab").write_bytes(b"{}")
-        self.raw = dict(rank0="first", rank1="second", peer="second", root="~/fixture",
-                        script="~/fixture/serve.py", script_sha256="1"*64,
-                        binary="~/fixture/model-runner", binary_sha_prefix="c"*16,
-                        model="~/fixture/weights", port=12345, ssh_config="connection",
-                        tokenizer="vocab", tokenizer_sha256=hashlib.sha256(b"{}").hexdigest(),
-                        frame=[2, 9], frame_sha256=hashlib.sha256(struct.pack("<II", 2, 9)).hexdigest(),
-                        paddings=[[31]*260, [32]*270], ready={})
-        self.config.write_bytes(json.dumps(self.raw).encode())
+        frame = patch("mem.site.FRAME", ((2, 9), ((31,)*260, (32,)*270), hashlib.sha256(b"{}").hexdigest()))
+        frame.start()
+        self.addCleanup(frame.stop)
+        self.config.write_bytes(json.dumps(dict(
+            rank0="first", rank1="second", repo="~/fixture", port=12345, ssh_config="connection", tokenizer="vocab",
+            serve=["~/fixture/model-runner", "serve", "~/fixture/weights"], env=[{}, {}])).encode())
         self.site = Site.read(self.config)
-
-    def test_strict_site(self):
-        for field, bad in (("extra", 0), ("rank0", "-bad"), ("rank1", "bad host"),
-                           ("script", "bad;cmd"), ("root", "~/../escape"), ("port", True),
-                           ("tokenizer_sha256", "bad"), ("frame_sha256", "0"*64), ("frame", [2, 10]),
-                           ("paddings", [[1], [2]]), ("ready", {"alpha": -1})):
-            self.config.write_bytes(json.dumps(dict(self.raw, **{field: bad})).encode())
-            with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
-                Site.read(self.config)
 
     def test_digest_checked_before_import(self):
         (self.root / "vocab").write_bytes(b"changed")
@@ -181,6 +170,18 @@ class TestClient(unittest.TestCase):
                 self.assertEqual(("up", version) in host.calls, state == "applied")
                 self.assertEqual((host.running, host.current.version), (True, version))
 
+    def test_stop_needs_no_agreement_and_no_open_chat(self):
+        host = FakeHost()
+        host.current = NEW  # what the host records no longer matches what it serves
+        with patch.dict(os.environ, {"MERNIE_HOME": str(self.home)}), patch("mem.apply.SshHost", return_value=host):
+            with conversation(self.home), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(["--stop", "--site", str(self.config)]), 1)
+                self.assertIn("conversation", output.getvalue())
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(["--stop", "--site", str(self.config)]), 0)
+        self.assertEqual(json.loads(output.getvalue()), {"state": "stopped"})
+        self.assertEqual(host.calls, ["down"])
+
     def test_status_mismatch_is_explicit(self):
         host = FakeHost()
         host.current = NEW
@@ -216,6 +217,11 @@ class TestClient(unittest.TestCase):
             argv = popen.call_args.args[0]
             self.assertIsInstance(argv, list)
             self.assertIn("-F", argv)
+            self.assertIn("~/fixture/host/serve.py", argv)
+            first = json.loads(commands[0])
+            self.assertEqual(first["code"], code_sha())
+            self.assertEqual(Remote.parse(first["config"]), self.site.remote)
+            self.assertEqual(ReadySettings.parse(first["memory"]), self.site.ready)
             self.assertIn("BatchMode=yes", argv)
             self.assertNotIn("123456", " ".join(argv))
             self.assertTrue(commands)

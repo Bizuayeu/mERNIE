@@ -1,12 +1,19 @@
-"""Site configuration. Resolve client paths relative to the JSON document."""
-from dataclasses import dataclass
+"""Site configuration: one JSON file on this machine describes both hosts. Local paths are relative to that file."""
+from dataclasses import asdict, dataclass
 from hashlib import sha256
 import json
 from pathlib import Path
 import re
 import struct
 
-from .dump import END_SYSTEM, MAX_ROWS, MIN_KEPT, ReadySettings
+from .dump import ReadySettings
+
+ROOT = Path(__file__).resolve().parents[1]
+# The files a host runs. Both hosts and this machine must hold the same ones.
+HOST_CODE = ("host/serve.py", "mem/__init__.py", "mem/dump.py", "mem/mem_file.py", "mem/site.py")
+NAME = r"[a-zA-Z0-9][a-zA-Z0-9_.-]*"
+PATH = r"~?(?:/(?!\.\.?(?:/|$))[a-zA-Z0-9_.-]+)+"  # goes into a remote command line
+CHOSEN = ("--rank", "--host", "--port")  # the controller gives these
 
 
 def digest(value, name="version"):
@@ -17,6 +24,20 @@ def digest(value, name="version"):
 
 def token_sha(ids):
     return sha256(struct.pack(f"<{len(ids)}I", *ids)).hexdigest()
+
+
+def code_sha(root: Path = ROOT) -> str:
+    return sha256(b"".join(name.encode() + b"\0" + sha256((root / name).read_bytes()).digest()
+                           for name in HOST_CODE)).hexdigest()
+
+
+def _frame():
+    """The release's chat template up to its memory block, two neutral fillers and the tokenizer they were made with."""
+    data = json.loads((ROOT / "mem/frame.json").read_bytes())
+    return tuple(data["frame"]), tuple(map(tuple, data["paddings"])), digest(data["tokenizer_sha256"])
+
+
+FRAME = _frame()
 
 
 def _keys(obj, required, optional=()):
@@ -37,53 +58,69 @@ def _unique(items):
     return obj
 
 
-def _match(name, value, pattern):
+def _match(name, value, pattern, meaning):
     if not isinstance(value, str) or not re.fullmatch(pattern, value):
-        raise ValueError(f"{name}={value!r}: expected {pattern}")
+        raise ValueError(f"{name}={value!r}: expected {meaning}")
+
+
+def _words(name, value):
+    if not isinstance(value, (list, tuple)) or not all(isinstance(x, str) and x and x.isprintable() for x in value):
+        raise ValueError(f"{name}={value!r}: expected a list of arguments")
+    return tuple(value)
 
 
 @dataclass(frozen=True)
 class Remote:
-    rank0: str
-    rank1: str
-    peer: str
-    root: str
-    script: str
-    script_sha256: str
-    binary: str
-    binary_sha_prefix: str
-    model: str
+    """What the hosts need. The controller checks it again on arrival."""
+    rank0: str  # as this machine's ssh names it
+    rank1: str  # as rank 0's ssh names it
+    repo: str
     port: int
+    serve: tuple[str, ...]
+    env: tuple[dict, dict]
+    state: str = "~/.mernie-host"
+    serve_only: tuple[str, ...] = ()
+    wrap: tuple[str, ...] = ()
+    peer_ssh: tuple[str, ...] = ()
 
     @classmethod
     def parse(cls, raw):
-        _keys(raw, cls.__annotations__)
-        for key in ("rank0", "rank1", "peer"):
-            _match(key, raw[key], r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
+        needed = ("rank0", "rank1", "repo", "port", "serve", "env")
+        _keys(raw, needed, set(cls.__annotations__) - set(needed))
+        for key in ("rank0", "rank1"):
+            _match(key, raw[key], NAME, "an ssh host name")
         if raw["rank0"] == raw["rank1"]:
-            raise ValueError("rank0 and rank1 must be different")
-        for key in ("root", "script", "binary", "model"):
-            _match(key, raw[key], r"~?(?:/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)+")
-        if not raw["script"].startswith(raw["root"] + "/"):
-            raise ValueError("script must be under root")
-        digest(raw["script_sha256"], "script_sha256")
-        _match("binary_sha_prefix", raw["binary_sha_prefix"], "[0-9a-f]{16}")
+            raise ValueError("rank0 and rank1 must be different hosts")
+        for key in ("repo", "state"):
+            if key in raw:
+                _match(key, raw[key], PATH, "a plain path from / or ~/, without spaces or ..")
         if type(raw["port"]) is not int or not 0 < raw["port"] <= 65535:
             raise ValueError(f"port={raw['port']!r}: expected a TCP port")
-        return cls(**raw)
+        words = {key: _words(key, raw[key]) for key in ("serve", "serve_only", "wrap", "peer_ssh") if key in raw}
+        if len(words["serve"]) < 3 or words["serve"][1] != "serve":
+            raise ValueError("serve: expected the engine's path, serve, the model's folder and the options both ranks share")
+        for key in ("serve", "serve_only"):
+            for word in words.get(key, ()):
+                if word.partition("=")[0] in CHOSEN:
+                    raise ValueError(f"{key}: leave out {word}, the controller adds it")
+        env = raw["env"]
+        if not isinstance(env, (list, tuple)) or len(env) != 2 or not all(isinstance(e, dict) for e in env):
+            raise ValueError("env: expected two objects, rank 0's and rank 1's variables")
+        for name, value in [item for e in env for item in e.items()]:
+            if (not re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", name) or not isinstance(value, str) or not value.isprintable()):
+                raise ValueError(f"env: {name}={value!r}: expected a variable name and a string")
+            if name.startswith(("TF_ERNIE55_MEMORY", "TF_ERNIE55_SNAP_TAIL")):
+                raise ValueError(f"env: leave out {name}, the controller sets it")
+        return cls(**{**raw, **words, "env": tuple(map(dict, env))})
 
-
-def _ids(name, values):
-    if (not isinstance(values, list) or not values or
-            any(type(i) is not int or not 0 <= i < 2**32 for i in values)):
-        raise ValueError(f"{name}: expected a nonempty list of u32 token IDs")
-    return tuple(values)
+    def wire(self):
+        return asdict(self)
 
 
 @dataclass(frozen=True)
 class Site:
     remote: Remote
-    ssh_config: Path
+    ssh_config: Path | None
     tokenizer: Path
     tokenizer_sha256: str
     frame: tuple[int, ...]
@@ -93,13 +130,12 @@ class Site:
     @classmethod
     def read(cls, path: Path) -> "Site":
         data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
-        remote = Remote.__annotations__
-        _keys(data, [*remote, "ssh_config", "tokenizer", "tokenizer_sha256",
-                     "frame", "frame_sha256", "paddings"], ["ready"])
-        endpoint = Remote.parse({k: data[k] for k in remote})
+        if not isinstance(data, dict):
+            raise ValueError("expected configuration object")
+        remote = Remote.parse({k: v for k, v in data.items() if k not in ("ssh_config", "tokenizer", "ready")})
 
         def local(key):
-            value = data[key]
+            value = data.get(key)
             if not isinstance(value, str) or not value.strip() or any(ord(c) < 32 for c in value):
                 raise ValueError(f"{key}={value!r}: expected a file path")
             file = (path.parent / Path(value).expanduser()).resolve()
@@ -107,18 +143,6 @@ class Site:
                 raise ValueError(f"{key}={value!r}: missing file")
             return file
 
-        frame = _ids("frame", data["frame"])
-        if END_SYSTEM in frame or len(frame) >= MAX_ROWS:
-            raise ValueError("invalid frame length or terminator")
-        if token_sha(frame) != digest(data["frame_sha256"], "frame_sha256"):
-            raise ValueError("frame_sha256 mismatch")
-        pads = data["paddings"]
-        if not isinstance(pads, list) or len(pads) != 2:
-            raise ValueError("paddings: expected two token lists")
-        pads = tuple(_ids("paddings", p) for p in pads)
-        if pads[0] == pads[1] or any(not MIN_KEPT <= len(frame)+1+len(p) or
-                                    MIN_KEPT-1+len(p) > MAX_ROWS for p in pads):
-            raise ValueError("paddings: need distinct lists that fit all short prompts")
         try:
             ready = data.get("ready", {})
             if not isinstance(ready, dict):
@@ -126,5 +150,6 @@ class Site:
             settings = ReadySettings.parse(ready)
         except ValueError as exc:
             raise ValueError(f"ready: {exc}") from exc
-        return cls(endpoint, local("ssh_config"), local("tokenizer"),
-                   digest(data["tokenizer_sha256"], "tokenizer_sha256"), frame, pads, settings)
+        frame, paddings, tokenizer_sha256 = FRAME
+        return cls(remote, local("ssh_config") if "ssh_config" in data else None, local("tokenizer"),
+                   tokenizer_sha256, frame, paddings, settings)

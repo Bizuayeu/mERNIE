@@ -1,4 +1,4 @@
-"""Apply memory separately from chat: python -m mem.apply --site FILE [--status | --dry-run]."""
+"""Load the memory into the server, apart from any chat: python -m mem.apply --site FILE [--status | --dry-run | --stop]."""
 import argparse
 from contextlib import nullcontext
 import json
@@ -18,7 +18,7 @@ def status_report(status, local, site):
     loaded = status.current.version if status.running and status.current else None
     state = "stopped" if not status.running else ("current" if loaded == local else "stale")
     return dict(state=state, local=local, loaded=loaded, rank0=site.remote.rank0,
-                port=site.remote.port, ssh_config=str(site.ssh_config))
+                port=site.remote.port, ssh_config=str(site.ssh_config) if site.ssh_config else None)
 
 
 def main(argv=None):
@@ -27,6 +27,7 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--status", action="store_true")
     mode.add_argument("--dry-run", action="store_true", help="check tokenization and dump limits locally")
+    mode.add_argument("--stop", action="store_true", help="stop the server on both hosts, keeping its memory files")
     args = parser.parse_args(argv)
     try:
         home = memory_home(os.environ)
@@ -36,7 +37,11 @@ def main(argv=None):
                 raise ValueError("provide --site or MERNIE_SITE")
             site = Site.read(Path(site_path))
             host = SshHost(site)
-            if args.status or args.dry_run:
+            if args.stop:
+                with host.lock():
+                    host.down()
+                result = dict(state="stopped")
+            elif args.status or args.dry_run:
                 lines = current_lines(store.rows("notes"), store.rows("decisions"))
                 text = compose_memory(lines, Glossary(store.rows("words")))
                 local = memory_version(text) if text else None

@@ -1,4 +1,4 @@
-"""Emit the memory-specific OpenCode settings for the launcher."""
+"""Emit the memory-specific OpenCode settings. mem.chat builds a whole configuration around them."""
 import argparse
 import json
 import os
@@ -8,19 +8,31 @@ import sys
 from .domain import current_lines, has_name
 from .file_store import WAIT, FileStore, memory_home
 
+PACKAGE = Path(__file__).resolve().parent
+
+
+def _about(home: Path, reinject: bool) -> Path:
+    """What the model is told about its own memory, with this clone's guide to read when someone asks for more."""
+    template = PACKAGE / ("about-text.md" if reinject else "about-tensor.md")
+    text = template.read_text(encoding="utf-8").replace("{docs}", str(PACKAGE.parent / "docs/how-it-works.md")).encode("utf-8")
+    target = home / "about.md"
+    if not target.exists() or target.read_bytes() != text:
+        target.write_bytes(text)
+    return target
+
 
 def settings(reinject: bool) -> dict:
-    package = Path(__file__).resolve().parent
     home = memory_home(os.environ)
-    instructions = [str(package / "prompt.md")]
+    instructions = [str(PACKAGE / "prompt.md")]
     with FileStore(home, WAIT) as store:
+        instructions.append(str(_about(home, reinject)))
         if reinject:
             # Beside a personality that has a name, the default name gets mixed into replies.
             if not has_name(current_lines(store.rows("notes"), store.rows("decisions"))):
-                instructions.append(str(package / "name.md"))
+                instructions.append(str(PACKAGE / "name.md"))
             instructions.append(str(store.refresh_snapshot()))
     server = {
-        "type": "local", "cwd": str(package.parent),
+        "type": "local", "cwd": str(PACKAGE.parent),
         "command": [sys.executable, "-B", "-m", "mem.mcp_server"],
         "environment": {"MERNIE_HOME": str(home)},
         "codemode": False, "protocol": "legacy",
@@ -30,7 +42,7 @@ def settings(reinject: bool) -> dict:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reinject", action="store_true")
+    parser.add_argument("--reinject", action="store_true", help="put the memory into the context as text")
     try:
         print(json.dumps(settings(parser.parse_args().reinject)))
     except (ValueError, RuntimeError, OSError) as error:

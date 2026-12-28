@@ -1,0 +1,20 @@
+{
+  "rank0": "gb10-a",
+  "rank1": "gb10-b",
+  "repo": "~/mERNIE",
+  "state": "~/.mernie-host",
+  "port": 8896,
+  "tokenizer": "tokenizer.json",
+  "serve": [
+    "~/tensorfold-mernie/tensorfold-native", "serve", "~/models/ernie55",
+    "--tp", "2", "--master", "192.0.2.1", "--master-port", "29583",
+    "--rank-secret", "~/.mernie-host/rank.key",
+    "--context", "65536", "--parallel", "2"
+  ],
+  "serve_only": ["--drafter", "~/models/ernie55"],
+  "env": [
+    {"NCCL_SOCKET_IFNAME": "enp1s0f0np0", "NCCL_IB_HCA": "rocep1s0f0"},
+    {"NCCL_SOCKET_IFNAME": "enp1s0f0np0", "NCCL_IB_HCA": "rocep1s0f0"}
+  ],
+  "wrap": ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=96G", "-p", "MemoryHigh=16G", "-p", "MemorySwapMax=0"]
+}

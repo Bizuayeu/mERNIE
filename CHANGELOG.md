@@ -1,0 +1,13 @@
+# Changelog
+
+## 0.1.0
+
+The first release that can be set up from this repository alone.
+
+- Setup guide for people and coding agents, with pages on how the memory works, tensor memories, the tools and troubleshooting
+- `python -m mem.chat` opens OpenCode with the memory attached, as text or beside a loaded tensor. `--check` tests the whole path
+- `python -m mem.note` writes, lists, looks up and takes back memories without a chat
+- `python -m mem.apply` reads one site file for both machines, says what it is doing and can stop the server
+- `host/serve.py` controls the server on the two machines. It captures a memory, loads it, checks it and returns to the previous one when a load fails
+- The model is told how its own memory works, and where to read more
+- The engine: TensorFold 1.5.0 with the memory added, tag `mernie-v0.1.0` on [our branch](https://github.com/Bizuayeu/TensorFold/tree/mernie)

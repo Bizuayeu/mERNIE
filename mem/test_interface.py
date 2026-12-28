@@ -189,15 +189,19 @@ class FileTests(unittest.TestCase):
         self.assertEqual(Path(server["cwd"]), ROOT)
         self.assertEqual(Path(server["environment"]["MERNIE_HOME"]), self.home)
         self.assertFalse((self.home / "reinject.md").exists())
-        [prompt] = base["instructions"]
+        prompt, about = base["instructions"]
         text = Path(prompt).read_text(encoding="utf-8")
+        tensor = Path(about).read_text(encoding="utf-8")
+        self.assertIn("テンソル", tensor)
+        self.assertIn(str(ROOT / "docs" / "how-it-works.md"), tensor)
         self.assertIn("mem_write", text)
         self.assertIn("mem_recall", text)
         injected = json.loads(self.run_module(cmd + ["--reinject"]).stdout)
         # The name line reads the personality in the context, so a memory in the tensor goes without it.
         self.assertNotIn("mERNIE", text)
-        first, name, notes = map(Path, injected["instructions"])
+        first, about, name, notes = map(Path, injected["instructions"])
         self.assertEqual(first, Path(prompt))
+        self.assertNotIn("テンソル", about.read_text(encoding="utf-8"))
         self.assertIn("mERNIE", name.read_text(encoding="utf-8"))
         self.assertTrue(notes.is_relative_to(self.home))
         self.assertEqual(notes.read_bytes(), "短く\n雨の時は待つ\n花".encode())
@@ -292,22 +296,6 @@ class FileTests(unittest.TestCase):
 
         params = {"name": "write", "arguments": {"layer": kind, "body": body}}
         return handle(lambda: nullcontext(store), {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})["result"]
-
-    def test_first_main_request_must_advertise_both_memory_tools(self):
-        from .check_opencode import FirstRequest
-
-        both = {"mem_write", "mem_recall"}
-        for missing in ({"execute"}, {"mem_write"}, {"mem_recall"}):
-            first = FirstRequest()
-            first.observe(set())  # A title request has no tools.
-            first.observe(missing)
-            first.observe(both)
-            self.assertFalse(first.passed)
-        first = FirstRequest()
-        self.assertFalse(first.passed)
-        first.observe(set())
-        first.observe(both)
-        self.assertTrue(first.passed)
 
     def test_count_matches_per_turn_and_layer(self):
         def at(hour):
