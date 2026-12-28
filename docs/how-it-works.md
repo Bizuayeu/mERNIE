@@ -56,7 +56,3 @@ The first four points are about the tensor.
 - **It belongs to its weights.** For another model or another quantization, capture it again.
 - **It is poor at storing many similar facts.** They get mixed up. That is why facts live in files.
 - **It is not a wall.** A sentence in the memory influences the model like something it has read. It does not guarantee an answer and does not enforce a rule.
-
-## Names
-
-The model's default name, mERNIE, is used only when the memory is text and no personality sentence gives a name. Next to a personality with a name of its own, the default one gets mixed in. If the memory is a tensor, write the name you want as a personality sentence.

@@ -28,6 +28,10 @@ python -m mem.note drop 0
 
 A new sentence does not replace an older one. If the two disagree, drop the older one.
 
+## The model's name
+
+Give the model its name as a personality sentence, such as `名は青葉`. Without one, a chat with the memory as text uses the default name, mERNIE. A chat with a tensor memory has no default name, because the model could not tell whether its memory already gives one, and the two would get mixed.
+
 ## In a chat
 
 [`python -m mem.chat`](setup.md#6-text-attach-the-memory) configures OpenCode with the tools and the startup instructions. For another client, run `python -B -m mem.mcp_server` from this repository's folder as an MCP server over stdio and load [mem/prompt.md](../mem/prompt.md) as instructions. The server needs only Python's standard library.
