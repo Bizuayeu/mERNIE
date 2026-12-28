@@ -28,6 +28,7 @@ from .ssh_host import SshHost
 from .usecase import write
 
 TUNNEL_SECONDS = 60
+BUSY_SECONDS = 30  # another chat that is just opening holds the hosts for a few seconds
 CHECK_SECONDS = 600
 # OpenCode sometimes sends the first request of a fresh installation before the memory tools are connected.
 CHECK_TRIES = 3
@@ -104,8 +105,16 @@ def loaded(site: Site) -> str:
     with FileStore(memory_home(os.environ), WAIT) as store:
         text = compose_memory(current_lines(store.rows("notes"), store.rows("decisions")), Glossary(store.rows("words")))
     host = SshHost(site)
-    with host.lock():
-        state = status_report(host.status(), memory_version(text) if text else None, site)["state"]
+    deadline = time.monotonic() + BUSY_SECONDS
+    while True:
+        try:
+            with host.lock():
+                state = status_report(host.status(), memory_version(text) if text else None, site)["state"]
+            break
+        except RuntimeError as exc:
+            if "lock is busy" not in str(exc) or time.monotonic() > deadline:
+                raise
+            time.sleep(1)
     if state == "stopped":
         raise RuntimeError("the server is stopped, load the memory with python -m mem.apply")
     return state

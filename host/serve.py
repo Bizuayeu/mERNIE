@@ -485,6 +485,10 @@ def opened(role, request):
     host = Host(rank, Remote.parse(request["config"]), ReadySettings.parse(request["memory"]))
     engine = Path(expand(host.site.serve)[0])
     require(os.access(engine, os.X_OK), f"rank {rank} has no engine at {engine}")
+    if host.site.wrap[:1] == ("systemd-run",) and "--user" in host.site.wrap:
+        # Without lingering, systemd ends everything of this user's when the last ssh session closes.
+        linger = subprocess.run(["loginctl", "show-user", str(os.getuid()), "-p", "Linger"], capture_output=True, text=True).stdout
+        require("yes" in linger, f"rank {rank} would stop the server at logout: run loginctl enable-linger there")
     STATE = Path(host.site.state).expanduser()
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     return host

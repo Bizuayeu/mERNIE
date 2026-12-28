@@ -114,7 +114,7 @@ ENGINE serve ~/models/ernie55 --tp 2 --rank 1 --master 192.0.2.1 --master-port 2
 ENGINE serve ~/models/ernie55 --tp 2 --rank 0 --master 192.0.2.1 --master-port 29583 --rank-secret ~/.mernie-host/rank.key --context 65536 --parallel 2 --drafter ~/models/ernie55 --host 127.0.0.1 --port 8896
 ```
 
-Loading takes several minutes. Keep both running in their own terminals, or under `systemd-run --user --unit=ernie`.
+Loading takes several minutes. Keep both running in their own terminals. To leave them running without a terminal, run `loginctl enable-linger` once on both machines and put `systemd-run --user --unit=ernie` in front, with each variable above as `--setenv=NAME=VALUE`. Then `systemctl --user stop ernie` stops them.
 
 **Expect** one model from `curl -s http://127.0.0.1:8896/v1/models` on gb10-a. Then ask it something:
 
@@ -185,6 +185,12 @@ git clone https://github.com/Bizuayeu/mERNIE ~/mERNIE
 | `ssh_config` | Optional. An ssh configuration file for this computer, relative to the site file |
 
 A path that starts with `~/` is expanded on the machine that uses it.
+
+**Let the server outlive your login.** By default, systemd ends a user's programs when the last ssh session closes, and `wrap` in the example runs the engine under systemd. Run this once on both machines:
+
+```
+loginctl enable-linger
+```
 
 **Check it without starting anything:**
 

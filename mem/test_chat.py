@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -93,6 +94,15 @@ class ChatTests(unittest.TestCase):
             run.return_value.returncode = 7
             self.assertEqual(self.run_chat("--url", self.url + "/", "run", "--title", "x", "hello")[0], 7)
         self.assertEqual(run.call_args.args[0], ["opencode", "run", "--title", "x", "hello", "--standalone"])
+
+    def test_two_chats_may_open_at_once(self):
+        busy = [RuntimeError("reload lock is busy"), RuntimeError("status mismatch: only one live rank")]
+        site = SimpleNamespace(ready=None)
+        with patch("mem.chat.SshHost") as host, patch("mem.chat.time.sleep") as sleep:
+            host.return_value.lock.side_effect = busy
+            with self.assertRaisesRegex(RuntimeError, "mismatch"):
+                chat.loaded(site)
+        self.assertEqual(sleep.call_count, 1)
 
     def test_check_runs_the_tools_through_opencode(self):
         try:

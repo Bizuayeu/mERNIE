@@ -82,6 +82,8 @@ class HostTests(unittest.TestCase):
         tools.mkdir()
         self.script(tools / "ssh", SSH.format(python=sys.executable, hosts={"gb10-a": str(homes[0]), "gb10-b": str(homes[1])}))
         self.script(tools / "nvidia-smi", "#!/bin/sh\ncat " + str(self.root / "gpu") + " 2>/dev/null || true\n")
+        self.script(tools / "loginctl", "#!/bin/sh\necho Linger=$(cat " + str(self.root / "linger") + " 2>/dev/null || echo yes)\n")
+        self.script(tools / "systemd-run", '#!/bin/sh\nwhile [ "${1#-}" != "$1" ]; do shift; done\nexec "$@"\n')
         for home in homes:
             home.mkdir()
             self.script(home / "engine", ENGINE)
@@ -93,6 +95,7 @@ class HostTests(unittest.TestCase):
         self.site = self.root / "site.json"
         self.raw = dict(rank0="gb10-a", rank1="gb10-b", repo="~/repo", state="~/state", port=port, tokenizer="tokenizer.json",
                         serve=["~/engine", "serve", "~/weights"], serve_only=["--drafter", "~/weights"],
+                        wrap=["systemd-run", "--user", "--scope", "-q"],
                         env=[{"FAKE_PEER": str(homes[1]), "FAKE_LAYERS": json.dumps(LAYERS)}, {}])
         self.homes, self.home = homes, self.root / "memory"
         env = patch.dict(os.environ, {"MERNIE_HOME": str(self.home), "PATH": f"{tools}:{os.environ['PATH']}"})
@@ -158,6 +161,9 @@ class HostTests(unittest.TestCase):
         self.assertIn("another program uses rank 0's GPU (pid 1)", self.apply()["reason"])
         (self.root / "gpu").unlink()
         self.assertIn("no engine at", self.apply(serve=["~/missing", "serve", "~/weights"])["reason"])
+        (self.root / "linger").write_text("no")
+        self.assertIn("run loginctl enable-linger", self.apply()["reason"])
+        (self.root / "linger").unlink()
         with patch("mem.ssh_host.code_sha", return_value="0" * 64):
             self.assertIn("same tag", self.apply()["reason"])
 

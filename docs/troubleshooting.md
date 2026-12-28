@@ -27,6 +27,7 @@ Find the message, or the closest one. In a `reason`, the words before the first 
 | `Close the mERNIE conversation first` | A chat with this memory is open | Close it. Look for a forgotten OpenCode window |
 | `Memory needs N prefill rows` | Too many sentences | Drop some |
 | `did not start`, `exited during startup` | The engine's last lines follow in the message | Fix what they say. Does the command of step 5 still work? |
+| `would stop the server at logout` | systemd ends a user's programs when the last login closes | Run `loginctl enable-linger` on that machine |
 | `left a fast path` | The engine reported something as disabled or fell back to a slower path. The line follows | Usually a link setting in `env` |
 | `status mismatch` | The server and its record disagree, for example after a load was cut off | `--stop`, then load again |
 | `reload lock is busy` | Another `mem.apply` or status check is running | Wait for it |
