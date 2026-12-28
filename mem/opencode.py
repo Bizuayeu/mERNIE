@@ -14,7 +14,8 @@ PACKAGE = Path(__file__).resolve().parent
 def _about(home: Path, reinject: bool) -> Path:
     """What the model is told about its own memory, with this clone's guide to read when someone asks for more."""
     template = PACKAGE / ("about-text.md" if reinject else "about-tensor.md")
-    text = template.read_text(encoding="utf-8").replace("{docs}", str(PACKAGE.parent / "docs/how-it-works.md")).encode("utf-8")
+    text = template.read_text(encoding="utf-8")
+    text = text.replace("{docs}", str(PACKAGE.parent / "docs/how-it-works.md")).replace("{home}", str(home)).encode("utf-8")
     target = home / "about.md"
     if not target.exists() or target.read_bytes() != text:
         target.write_bytes(text)

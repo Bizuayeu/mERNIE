@@ -175,7 +175,7 @@ def main(argv=None) -> int:
     try:
         if not args.url and not path.strip():
             raise ValueError("provide --url or --site")
-        site = Site.read(Path(path)) if not args.url else None
+        site = Site.read(Path(path).expanduser()) if not args.url else None
         if site and loaded(site) == "stale":
             print("mERNIE: this machine's memory is newer than the server's. Load it with python -m mem.apply after this chat.", file=sys.stderr)
         with tunnel(site) if site else nullcontext(args.url.rstrip("/")) as url:

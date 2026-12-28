@@ -35,7 +35,7 @@ def main(argv=None):
             site_path = args.site if args.site is not None else os.environ.get("MERNIE_SITE", "")
             if not site_path.strip():
                 raise ValueError("provide --site or MERNIE_SITE")
-            site = Site.read(Path(site_path))
+            site = Site.read(Path(site_path).expanduser())
             host = SshHost(site)
             if args.stop:
                 with host.lock():

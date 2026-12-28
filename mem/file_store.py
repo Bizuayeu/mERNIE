@@ -102,7 +102,8 @@ class FileStore:
             except OSError as exc:
                 if time.monotonic() >= deadline:
                     lock.close()
-                    raise RuntimeError("Cannot acquire mERNIE writer lock. Close the other writer first.") from exc
+                    raise RuntimeError("Cannot acquire mERNIE writer lock: another command is using this memory. "
+                                       "python -m mem.apply holds it for several minutes while it loads.") from exc
                 time.sleep(0.02)
         try:
             for log in LOGS:

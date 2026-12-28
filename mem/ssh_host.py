@@ -12,7 +12,7 @@ from .usecase import Current, DumpResult, HostStatus
 
 
 # Each of these can take minutes, so say on stderr what is going on.
-SLOW = {"down": "stopping the server", "dump": "capturing the memory: the server starts once for it, then stops",
+SLOW = {"down": "stopping the server, if one runs", "dump": "capturing the memory: the server starts once for it, then stops",
         "up": "starting the server"}
 
 

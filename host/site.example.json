@@ -6,7 +6,7 @@
   "port": 8896,
   "tokenizer": "tokenizer.json",
   "serve": [
-    "~/tensorfold-mernie/tensorfold-native", "serve", "~/models/ernie55",
+    "~/tensorfold-mernie/zig-out/native/bin/tensorfold-native", "serve", "~/models/ernie55",
     "--tp", "2", "--master", "192.0.2.1", "--master-port", "29583",
     "--rank-secret", "~/.mernie-host/rank.key",
     "--context", "65536", "--parallel", "2"

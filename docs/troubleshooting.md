@@ -10,6 +10,7 @@ Find the message, or the closest one. In a `reason`, the words before the first 
 | A rank ends with a message about differing binaries, settings or checkpoint | The two commands, builds or model folders differ | Use the same command but for `--rank`, copy the binary instead of building twice, compare the files |
 | A message about the rank secret | The key is missing, differs or is readable by others | Copy it again and run `chmod 600` on it |
 | NCCL cannot find a device or connect | Wrong interface or adapter name | Look them up again with `ip -br addr` and `rdma link`, on each machine |
+| `libtfgrammar.so is required for structured output …` | A part this setup does not use | Ignore it |
 | Out of memory at startup | Another program holds memory, or the shards are missing | Stop the other program. Check for 42 `moe_L*.tffp6` files. Try a smaller `--context` |
 
 ## `mem.apply`
@@ -41,6 +42,6 @@ Find the message, or the closest one. In a `reason`, the words before the first 
 | `the server is stopped` | Tensor way only | `python -m mem.apply --site …` |
 | `this machine's memory is newer` | Sentences were added since the last load | Load after the chat |
 | The model writes nothing to memory | It judged that there was no reason, or the tools are missing | Ask it to remember something. Then look at `python -m mem.note list` |
-| `Cannot acquire mERNIE writer lock` | Another program is writing | Try again. If it stays, look for a stuck Python process |
+| `Cannot acquire mERNIE writer lock` | Another command is using this memory. **Normal for several minutes while `mem.apply` loads**, even for `--status` | Wait for the load to end. Do not stop it. Only if none is running, look for a stuck Python process |
 | `incomplete last record (missing LF)` | A write was cut off | Copy the folder first. Then look at the last line of the file named |
 | The model uses the wrong name | No sentence gives its name, or the name was added after the last load | Add it as a personality sentence and, for the tensor, load |

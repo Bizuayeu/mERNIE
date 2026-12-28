@@ -76,6 +76,11 @@ class TestClient(unittest.TestCase):
                 self.assertIn("provide --site or MERNIE_SITE", output.getvalue())
                 host.assert_not_called()
 
+    def test_a_home_path_works_where_the_shell_leaves_it_alone(self):
+        with patch.dict(os.environ, {"HOME": str(self.root), "USERPROFILE": str(self.root), "MERNIE_HOME": str(self.home)}), \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main(["--dry-run", "--site", "~/site.json"]), 0, output.getvalue())
+
     def test_writer_contention_stops_before_host(self):
         with FileStore(self.home), patch.dict(os.environ, {"MERNIE_HOME": str(self.home)}), \
              patch("mem.apply.SshHost") as host, redirect_stdout(io.StringIO()) as output:

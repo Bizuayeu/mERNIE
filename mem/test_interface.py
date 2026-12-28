@@ -194,6 +194,7 @@ class FileTests(unittest.TestCase):
         tensor = Path(about).read_text(encoding="utf-8")
         self.assertIn("（tensor）", tensor)
         self.assertIn(str(ROOT / "docs" / "how-it-works.md"), tensor)
+        self.assertIn(str(self.home), tensor)
         self.assertIn("mem_write", text)
         self.assertIn("mem_recall", text)
         injected = json.loads(self.run_module(cmd + ["--reinject"]).stdout)

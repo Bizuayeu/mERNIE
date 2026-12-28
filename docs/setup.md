@@ -35,7 +35,7 @@ cd mERNIE
 python -B -m unittest discover -s mem -t .
 ```
 
-**Expect** `OK`, perhaps with skipped tests. Run every later `python -m mem.…` command from this folder. The tools need nothing beyond Python's standard library, except in step 7.
+**Expect** `OK`, perhaps with skipped tests. If your system has only `python3`, use that name throughout. Run every later `python -m mem.…` command from this folder. The tools need nothing beyond Python's standard library, except in step 7.
 
 ## 2. Check the two machines
 
@@ -94,7 +94,7 @@ ssh gb10-b "mkdir -p -m 700 ~/.mernie-host"
 scp -p ~/.mernie-host/rank.key gb10-b:.mernie-host/rank.key
 ```
 
-**Find the direct link's names on each machine.** `ip -br addr` shows the interface that holds the link's address, and `rdma link` shows the adapter behind that interface (`link <adapter>/1 … netdev <interface>`). On a GB10 system one cable shows up twice, for example as `rocep1s0f1` on `enp1s0f1np1` and as `roceP2p1s0f1` on `enP2p1s0f1np1`. Name the interface that holds rank 0's address, and both adapters with a comma between them.
+**Find the direct link's names on each machine.** `ip -br addr` shows the interface that holds the link's address, and `rdma link` shows the adapter behind that interface (`link <adapter>/1 … netdev <interface>`). On a GB10 system one cable shows up twice, for example as `rocep1s0f1` on `enp1s0f1np1` and as `roceP2p1s0f1` on `enP2p1s0f1np1`. On each machine, name the interface that holds **that machine's own** address on the direct link, and both adapters with a comma between them.
 
 **Set these on both machines**, each with its own interface and adapter. This is the set we run with. We have not tested every variable on its own.
 
@@ -120,7 +120,15 @@ ENGINE serve ~/models/ernie55 --tp 2 --rank 0 --master 192.0.2.1 --master-port 2
 systemd-run --user --scope -q -p MemoryMax=96G -p MemoryHigh=16G -p MemorySwapMax=0 ENGINE serve …
 ```
 
-Loading takes several minutes. Keep both running in their own terminals. To leave them running without a terminal, run `loginctl enable-linger` once on both machines and use `systemd-run --user --unit=ernie` with the same three `-p` limits and each variable above as `--setenv=NAME=VALUE`. Then `systemctl --user stop ernie` stops them.
+Loading takes several minutes. Keep both running in their own terminals.
+
+**Or run them without a terminal**, as a systemd unit. Run `loginctl enable-linger` once on both machines first: otherwise systemd ends the unit when the last login closes. On each machine, with its own variables and rank:
+
+```
+systemd-run --user --unit=ernie -p MemoryMax=96G -p MemoryHigh=16G -p MemorySwapMax=0 --setenv=NCCL_SOCKET_IFNAME=<interface> --setenv=NCCL_IB_HCA=<adapter>,<its twin> … ENGINE serve …
+journalctl --user -u ernie -f        # its log
+systemctl --user stop ernie          # on rank 0. Rank 1 ends with it
+```
 
 **Expect** one model from `curl -s http://127.0.0.1:8896/v1/models` on gb10-a. Then ask it something:
 
@@ -128,7 +136,9 @@ Loading takes several minutes. Keep both running in their own terminals. To leav
 curl -s http://127.0.0.1:8896/v1/chat/completions -H "Content-Type: application/json" -d '{"model":"ernie55","messages":[{"role":"user","content":"Hello"}],"max_tokens":200}'
 ```
 
-Do not go on until this works. For the tensor way, stop both ranks with Ctrl+C now. The next steps start them again by themselves.
+The model's ID is the name of its folder. The engine may warn that `libtfgrammar.so` is missing. This setup does not need it.
+
+Do not go on until this works. For the text way, leave the server running and go to step 6. For the tensor way, stop it and go to step 7, which starts it again by itself.
 
 ## 6. Text: attach the memory
 
@@ -146,6 +156,12 @@ python -m mem.chat --url http://127.0.0.1:8896/v1 --check
 
 **Expect** `"ok": true`. `tools` means that the model wrote and looked up a fact through the tools, and `memory_in_context` that it followed a sentence from the memory.
 
+For one question without OpenCode's window, which an agent cannot use, add `run "…"`:
+
+```
+python -m mem.chat --url http://127.0.0.1:8896/v1 run "Hello"
+```
+
 Start the real chat from the folder you want to work in, with this repository on Python's path. Keep these lines as a script or an alias for the user:
 
 ```
@@ -157,6 +173,8 @@ In PowerShell: `$env:PYTHONPATH = "C:\path\to\mERNIE"; python -m mem.chat --url 
 The setup is complete. Read [what to tell the user](#9-tell-the-user).
 
 ## 7. Tensor: connect this computer to the server's controller
+
+Coming from the text way? Stop the server of step 5 on both machines and close the tunnel of step 6. The controller starts its own.
 
 **On this computer**, install the tokenizer package and get the model's tokenizer:
 
@@ -231,7 +249,7 @@ Take the sentence back, add what the user wants the model to be, and load again:
 
 ```
 python -m mem.note list
-python -m mem.note drop 0
+python -m mem.note drop NUMBER      # the number that list shows for that sentence
 python -m mem.note add personality "…"
 python -m mem.apply --site ~/mernie-site/site.json
 ```
@@ -245,5 +263,6 @@ The chat command is the one in step 6, with `--site ~/mernie-site/site.json` in 
 - How to start a chat, as one line to copy
 - Text: new sentences reach the model during the chat. Tensor: they reach the tensor when `python -m mem.apply` runs, which restarts the server, with every chat closed
 - How to stop the server: Ctrl+C on both ranks, or `python -m mem.apply --site … --stop`
+- `python -m mem.apply` takes several minutes, and other commands on the same memory wait or refuse until it ends
 - Where the memory is: `~/.mernie` on this computer unless `MERNIE_HOME` says otherwise. It is private and nothing else has a copy, so back it up. The tensor way also keeps captured memories in the `state` folder on both machines
 - [Memory tools](memory-tools.md) shows how to see, correct and take back what the model remembers
