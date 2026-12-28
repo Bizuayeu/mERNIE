@@ -114,7 +114,13 @@ ENGINE serve ~/models/ernie55 --tp 2 --rank 1 --master 192.0.2.1 --master-port 2
 ENGINE serve ~/models/ernie55 --tp 2 --rank 0 --master 192.0.2.1 --master-port 29583 --rank-secret ~/.mernie-host/rank.key --context 65536 --parallel 2 --drafter ~/models/ernie55 --host 127.0.0.1 --port 8896
 ```
 
-Loading takes several minutes. Keep both running in their own terminals. To leave them running without a terminal, run `loginctl enable-linger` once on both machines and put `systemd-run --user --unit=ernie` in front, with each variable above as `--setenv=NAME=VALUE`. Then `systemctl --user stop ernie` stops them.
+**Put a memory limit in front of both commands.** Without it, reading the weights can fill the machine with cached file pages until the kernel stops the server or the machine stops answering.
+
+```
+systemd-run --user --scope -q -p MemoryMax=96G -p MemoryHigh=16G -p MemorySwapMax=0 ENGINE serve …
+```
+
+Loading takes several minutes. Keep both running in their own terminals. To leave them running without a terminal, run `loginctl enable-linger` once on both machines and use `systemd-run --user --unit=ernie` with the same three `-p` limits and each variable above as `--setenv=NAME=VALUE`. Then `systemctl --user stop ernie` stops them.
 
 **Expect** one model from `curl -s http://127.0.0.1:8896/v1/models` on gb10-a. Then ask it something:
 
