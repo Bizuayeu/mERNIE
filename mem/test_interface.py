@@ -192,7 +192,7 @@ class FileTests(unittest.TestCase):
         prompt, about = base["instructions"]
         text = Path(prompt).read_text(encoding="utf-8")
         tensor = Path(about).read_text(encoding="utf-8")
-        self.assertIn("テンソル", tensor)
+        self.assertIn("（tensor）", tensor)
         self.assertIn(str(ROOT / "docs" / "how-it-works.md"), tensor)
         self.assertIn("mem_write", text)
         self.assertIn("mem_recall", text)
@@ -201,7 +201,7 @@ class FileTests(unittest.TestCase):
         self.assertNotIn("mERNIE", text)
         first, about, name, notes = map(Path, injected["instructions"])
         self.assertEqual(first, Path(prompt))
-        self.assertNotIn("テンソル", about.read_text(encoding="utf-8"))
+        self.assertIn("（text）", about.read_text(encoding="utf-8"))
         self.assertIn("mERNIE", name.read_text(encoding="utf-8"))
         self.assertTrue(notes.is_relative_to(self.home))
         self.assertEqual(notes.read_bytes(), "短く\n雨の時は待つ\n花".encode())

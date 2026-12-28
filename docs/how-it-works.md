@@ -26,11 +26,15 @@ The model writes with `mem_write` and reads with `mem_recall`. [mem/prompt.md](.
 
 ## Two ways to hold the first three layers
 
+A chat uses one of the two, never both. **If you are the model, your startup instructions say which one is yours** (`text` or `tensor`). Answer questions about your own memory from that one.
+
 **As text.** The launcher puts the current sentences into the instructions of the chat. A new sentence joins the context a little later in the same chat, and comes back after compaction. It takes up context, and any engine that serves the model will do.
 
 **As a tensor.** The sentences are not in the context at all. The model cannot quote them from what it sees. They act on its attention instead.
 
 ## The tensor
+
+This section applies only to a memory held as a tensor.
 
 ERNIE 5.5 has 43 layers. In six of them, numbers 7, 14, 21, 28, 35 and 42, attention (DeepSeek-style sparse attention, or DSA) keeps one compressed row for each token it has read. These rows are what the layer looks at when it reads the past.
 
@@ -43,6 +47,8 @@ Nothing is trained and no parameter is added. The other 37 layers never see the 
 The same sentences, weights and engine give the same rows, so a lost tensor can always be made again from the sentences.
 
 ## What it cannot do
+
+The first four points are about the tensor.
 
 - **It changes only when it is loaded.** A sentence written during a chat is in that chat's context and in the files. It reaches the tensor when a person runs `python -m mem.apply`, which restarts the server. A running chat can lose it to compaction before that.
 - **One memory for the whole server.** Every chat on that server shares it. Do not load a private memory into a server that others use.
