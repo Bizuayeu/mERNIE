@@ -79,7 +79,6 @@ class Remote:
     serve: tuple[str, ...]
     env: tuple[dict, dict]
     state: str = "~/.mernie-host"
-    serve_only: tuple[str, ...] = ()
     wrap: tuple[str, ...] = ()
     peer_ssh: tuple[str, ...] = ()
 
@@ -96,13 +95,12 @@ class Remote:
                 _match(key, raw[key], PATH, "a plain path from / or ~/, without spaces or ..")
         if type(raw["port"]) is not int or not 0 < raw["port"] <= 65535:
             raise ValueError(f"port={raw['port']!r}: expected a TCP port")
-        words = {key: _words(key, raw[key]) for key in ("serve", "serve_only", "wrap", "peer_ssh") if key in raw}
+        words = {key: _words(key, raw[key]) for key in ("serve", "wrap", "peer_ssh") if key in raw}
         if len(words["serve"]) < 3 or words["serve"][1] != "serve":
             raise ValueError("serve: expected the engine's path, serve, the model's folder and the options both ranks share")
-        for key in ("serve", "serve_only"):
-            for word in words.get(key, ()):
-                if word.partition("=")[0] in CHOSEN:
-                    raise ValueError(f"{key}: leave out {word}, the controller adds it")
+        for word in words["serve"]:
+            if word.partition("=")[0] in CHOSEN:
+                raise ValueError(f"serve: leave out {word}, the controller adds it")
         env = raw["env"]
         if not isinstance(env, (list, tuple)) or len(env) != 2 or not all(isinstance(e, dict) for e in env):
             raise ValueError("env: expected two objects, rank 0's and rank 1's variables")

@@ -229,7 +229,6 @@ def start(host, mode, name):
         env["TF_ERNIE55_MEMORY_DUMP"] = str(folder)
     else:
         require(mode == "up", "bad launch mode")
-        command += expand(host.site.serve_only)
         if name != "none":
             env.update(host.memory.env(), TF_ERNIE55_MEMORY=str(snapshot(name)))
     if host.rank == 0:

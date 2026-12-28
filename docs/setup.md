@@ -201,8 +201,7 @@ git clone https://github.com/Bizuayeu/mERNIE ~/mERNIE
 | `state` | A private folder on both machines for memory files, logs and process records |
 | `port` | The port rank 0 serves on, reachable from rank 0 only |
 | `tokenizer` | The `tokenizer.json` from above, relative to the site file |
-| `serve` | The command that worked in step 5, word by word, **without** `--rank`, `--host`, `--port` and `--drafter`. The controller adds the first three |
-| `serve_only` | `--drafter` and its folder. The controller leaves it out while it captures a memory |
+| `serve` | The command that worked in step 5, word by word, **without** `--rank`, `--host` and `--port`. The controller adds those |
 | `env` | The variables from step 5: first rank 0's, then rank 1's |
 | `wrap` | A command to run the engine under. The example limits its memory, so that a full machine stays reachable. `[]` for none |
 | `peer_ssh` | Optional. Extra ssh options from rank 0 to rank 1, such as `["-i", "~/.ssh/id_link"]` |

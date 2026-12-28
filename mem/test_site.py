@@ -31,8 +31,8 @@ class SiteTests(unittest.TestCase):
         self.assertEqual(Remote.parse(site.remote.wire()), site.remote)
 
     def test_optional_settings_have_defaults(self):
-        remote = self.read(wrap=None, serve_only=None, state=None).remote
-        self.assertEqual((remote.wrap, remote.serve_only, remote.peer_ssh), ((), (), ()))
+        remote = self.read(wrap=None, state=None).remote
+        self.assertEqual((remote.wrap, remote.peer_ssh), ((), ()))
         self.assertEqual(remote.state, "~/.mernie-host")
 
     def test_bad_settings_name_themselves(self):
@@ -41,7 +41,7 @@ class SiteTests(unittest.TestCase):
                 ("extra", 1), ("rank0", "-bad"), ("rank1", "bad host"), ("rank1", EXAMPLE["rank0"]), ("repo", "~/a;b"),
                 ("state", "~/../up"), ("port", True), ("port", 70000), ("serve", []), ("serve", "tensorfold serve"),
                 ("serve", ["~/tensorfold", "serve", "--rank", "0"]), ("serve", ["~/tensorfold", "serve", "--port=1"]),
-                ("serve_only", ["--host", "0.0.0.0"]), ("env", env[:1]), ("env", [{"A": 1}, {}]),
+                ("serve", ["~/tensorfold", "serve", "--host", "0.0.0.0"]), ("env", env[:1]), ("env", [{"A": 1}, {}]),
                 ("env", [{"TF_ERNIE55_MEMORY": "x"}, {}]), ("env", [{"A B": "x"}, {}]), ("peer_ssh", "-v"),
                 ("tokenizer", "missing.json"), ("ready", {"alpha": -1})):
             with self.subTest(field=field, bad=bad), self.assertRaisesRegex(ValueError, field):

@@ -9,9 +9,8 @@
     "~/tensorfold-mernie/zig-out/native/bin/tensorfold-native", "serve", "~/models/ernie55",
     "--tp", "2", "--master", "192.0.2.1", "--master-port", "29583",
     "--rank-secret", "~/.mernie-host/rank.key",
-    "--context", "65536", "--parallel", "2"
+    "--context", "65536", "--parallel", "2", "--drafter", "~/models/ernie55"
   ],
-  "serve_only": ["--drafter", "~/models/ernie55"],
   "env": [
     {"NCCL_SOCKET_IFNAME": "enp1s0f1np1", "NCCL_IB_HCA": "rocep1s0f1,roceP2p1s0f1", "TF_TP_ROCE_HCA": "rocep1s0f1,roceP2p1s0f1",
      "NCCL_IB_GID_INDEX": "3", "NCCL_RUNTIME_CONNECT": "0", "NCCL_CUMEM_ENABLE": "0", "NCCL_CUMEM_HOST_ENABLE": "0"},

@@ -94,7 +94,7 @@ class HostTests(unittest.TestCase):
         (self.root / "tokenizer.json").write_bytes(b"{}")
         self.site = self.root / "site.json"
         self.raw = dict(rank0="gb10-a", rank1="gb10-b", repo="~/repo", state="~/state", port=port, tokenizer="tokenizer.json",
-                        serve=["~/engine", "serve", "~/weights"], serve_only=["--drafter", "~/weights"],
+                        serve=["~/engine", "serve", "~/weights", "--drafter", "~/weights"],
                         wrap=["systemd-run", "--user", "--scope", "-q"],
                         env=[{"FAKE_PEER": str(homes[1]), "FAKE_LAYERS": json.dumps(LAYERS)}, {}])
         self.homes, self.home = homes, self.root / "memory"
