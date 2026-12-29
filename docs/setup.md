@@ -20,7 +20,7 @@ Text is the quick way to try the tools. You can move to the tensor later, and th
 
 - The ssh names of the two GB10 systems, and which one is rank 0. Rank 0 answers requests
 - Whether anything else uses their GPUs. Serving ERNIE needs both machines to itself
-- Where the model may be stored: about 285 GB on each machine
+- Where the model may be stored: about 300 GB on each machine
 - Permission to build software there, and to start and stop the model server
 
 The examples call the machines `gb10-a` (rank 0) and `gb10-b` (rank 1), and `192.0.2.1` is rank 0's address on the direct link between them. Replace all three. The computer you chat from is "this computer". It can be Windows, macOS or Linux.
@@ -45,6 +45,14 @@ ssh gb10-b "hostname; python3 --version; nvidia-smi --query-compute-apps=pid,pro
 ```
 
 **Expect** two different host names, Python 3.11 or later, no compute process and enough disk space, without a password prompt. If a process is listed, ask the user before touching it.
+
+**gb10-a must also reach gb10-b by ssh without a password**, over the direct link if there is one. Steps 4, 5 and 7 use it. Check it on gb10-a:
+
+```
+ssh -o BatchMode=yes gb10-b hostname
+```
+
+If it fails, make a key on gb10-a with `ssh-keygen`, add its public half to `~/.ssh/authorized_keys` on gb10-b, and compare the host key with the user the first time. Do not switch the host key check off.
 
 ## 3. Get the model, on both machines
 
@@ -71,14 +79,28 @@ ls ~/models/ernie55/*.safetensors | wc -l; ls ~/models/ernie55/moe_L*.tffp6 | wc
 # on gb10-a
 git clone --branch mernie-v0.1.0 --depth 1 https://github.com/Bizuayeu/TensorFold ~/tensorfold-mernie
 cd ~/tensorfold-mernie
-zig build -Dgpu=spark -Dnvcc=/usr/local/cuda/bin/nvcc
+zig build -Dgpu=spark -Dnvcc=/usr/local/cuda/bin/nvcc     # 10 to 15 minutes
+ls -l zig-out/native/bin/tensorfold-native
 ssh gb10-b "mkdir -p ~/tensorfold-mernie/zig-out/native/bin"
 scp zig-out/native/bin/tensorfold-native gb10-b:tensorfold-mernie/zig-out/native/bin/
 ```
 
+The build prints compiler warnings, some under the words `failed command`. It succeeded if `zig build` exits with 0 and the file is there.
+
 **Expect** the same digest from `sha256sum ~/tensorfold-mernie/zig-out/native/bin/tensorfold-native` on both machines.
 
 The branch is TensorFold 1.5.0 with the memory added. Without a memory file it behaves like 1.5.0. It is not part of the upstream project, so report its problems here, not there.
+
+**Both ways: NVIDIA's NCCL library.** The two ranks talk through `libnccl.so.2`, NCCL 2 for CUDA 13, which TensorFold does not include. If the machines do not have it, get it from NVIDIA's Python package. We run 2.30.7:
+
+```
+# on both machines (on Ubuntu, venv may need the package python3-venv)
+python3 -m venv ~/nccl
+~/nccl/bin/pip install nvidia-nccl-cu13==2.30.7
+ls ~/nccl/lib/python3*/site-packages/nvidia/nccl/lib/libnccl.so.2
+```
+
+Note that path. Step 5 needs it as `TF_NCCL_LIB`.
 
 ## 5. Serve ERNIE without a memory
 
@@ -101,11 +123,10 @@ scp -p ~/.mernie-host/rank.key gb10-b:.mernie-host/rank.key
 ```
 export NCCL_SOCKET_IFNAME=<interface> NCCL_IB_HCA=<adapter>,<its twin> TF_TP_ROCE_HCA=<adapter>,<its twin>
 export NCCL_IB_GID_INDEX=3 NCCL_RUNTIME_CONNECT=0 NCCL_CUMEM_ENABLE=0 NCCL_CUMEM_HOST_ENABLE=0
+export TF_NCCL_LIB=<path to libnccl.so.2 from step 4>
 ```
 
-If the engine does not find NCCL, add `TF_NCCL_LIB=<path to libnccl.so.2>`.
-
-**Start rank 1, then rank 0.** `ENGINE` is `tensorfold` for the text way, and `~/tensorfold-mernie/zig-out/native/bin/tensorfold-native` for the tensor way.
+**Start rank 1, then rank 0 within five minutes.** Rank 1 gives up after that. `ENGINE` is `tensorfold` for the text way, and `~/tensorfold-mernie/zig-out/native/bin/tensorfold-native` for the tensor way.
 
 ```
 # on gb10-b
@@ -122,12 +143,17 @@ systemd-run --user --scope -q -p MemoryMax=96G -p MemoryHigh=16G -p MemorySwapMa
 
 Loading takes several minutes. Keep both running in their own terminals.
 
-**Or run them without a terminal**, as a systemd unit. Run `loginctl enable-linger` once on both machines first: otherwise systemd ends the unit when the last login closes. On each machine, with its own variables and rank:
+**Or run them without a terminal**, as a systemd unit. Run `loginctl enable-linger` once on both machines first: otherwise systemd ends the unit when the last login closes. This is the whole command for gb10-b. On gb10-a, use its own names, `--rank 0`, and add `--host 127.0.0.1 --port 8896`. Write `$HOME` here, because `~` is not expanded inside `--setenv`.
 
 ```
-systemd-run --user --unit=ernie -p MemoryMax=96G -p MemoryHigh=16G -p MemorySwapMax=0 --setenv=NCCL_SOCKET_IFNAME=<interface> --setenv=NCCL_IB_HCA=<adapter>,<its twin> … ENGINE serve …
-journalctl --user -u ernie -f        # its log
-systemctl --user stop ernie          # on rank 0. Rank 1 ends with it
+systemd-run --user --unit=ernie -p MemoryMax=96G -p MemoryHigh=16G -p MemorySwapMax=0 \
+  --setenv=NCCL_SOCKET_IFNAME=<interface> --setenv=NCCL_IB_HCA=<adapter>,<its twin> --setenv=TF_TP_ROCE_HCA=<adapter>,<its twin> \
+  --setenv=NCCL_IB_GID_INDEX=3 --setenv=NCCL_RUNTIME_CONNECT=0 --setenv=NCCL_CUMEM_ENABLE=0 --setenv=NCCL_CUMEM_HOST_ENABLE=0 \
+  --setenv=TF_NCCL_LIB=<path to libnccl.so.2> \
+  ENGINE serve $HOME/models/ernie55 --tp 2 --rank 1 --master 192.0.2.1 --master-port 29583 --rank-secret $HOME/.mernie-host/rank.key --context 65536 --parallel 2 --drafter $HOME/models/ernie55
+journalctl --user -u ernie -f             # its log
+systemctl --user stop ernie               # on rank 0. Rank 1 ends with it
+systemctl --user reset-failed ernie       # after a failed start, before the next one
 ```
 
 **Expect** one model from `curl -s http://127.0.0.1:8896/v1/models` on gb10-a. Then ask it something:
@@ -154,13 +180,15 @@ Check the whole path with an empty memory of its own. It takes a minute or two:
 python -m mem.chat --url http://127.0.0.1:8896/v1 --check
 ```
 
-**Expect** `"ok": true`. `tools` means that the model wrote and looked up a fact through the tools, and `memory_in_context` that it followed a sentence from the memory.
+**Expect** `"ok": true`. `tools` means that the model really called both memory tools, and `memory_in_context` that it followed a sentence from the memory.
 
 For one question without OpenCode's window, which an agent cannot use, add `run "…"`:
 
 ```
 python -m mem.chat --url http://127.0.0.1:8896/v1 run "Hello"
 ```
+
+The model's reasoning, often in English, can appear in front of its answer there.
 
 Start the real chat from the folder you want to work in, with this repository on Python's path. Keep these lines as a script or an alias for the user:
 
@@ -189,8 +217,6 @@ hf download baidu/ERNIE-5.5-Flash-Preview tokenizer.json --revision ace1100dcde7
 git clone https://github.com/Bizuayeu/mERNIE ~/mERNIE
 ```
 
-**Let gb10-a reach gb10-b by ssh without a password**, over the direct link if there is one. Check it on gb10-a with `ssh -o BatchMode=yes gb10-b hostname`. Compare the host key with the user the first time. Do not switch the check off.
-
 **Write the site file.** Copy [host/site.example.json](../host/site.example.json) to `~/mernie-site/site.json`, outside this repository, and change it:
 
 | Key | Value |
@@ -202,7 +228,7 @@ git clone https://github.com/Bizuayeu/mERNIE ~/mERNIE
 | `port` | The port rank 0 serves on, reachable from rank 0 only |
 | `tokenizer` | The `tokenizer.json` from above, relative to the site file |
 | `serve` | The command that worked in step 5, word by word, **without** `--rank`, `--host` and `--port`. The controller adds those |
-| `env` | The variables from step 5: first rank 0's, then rank 1's |
+| `env` | The variables from step 5, `TF_NCCL_LIB` included: first rank 0's, then rank 1's |
 | `wrap` | A command to run the engine under. The example limits its memory, so that a full machine stays reachable. `[]` for none |
 | `peer_ssh` | Optional. Extra ssh options from rank 0 to rank 1, such as `["-i", "~/.ssh/id_link"]` |
 | `ssh_config` | Optional. An ssh configuration file for this computer, relative to the site file |

@@ -6,7 +6,10 @@ Find the message, or the closest one. In a `reason`, the words before the first 
 
 | You see | Likely cause | Do |
 |---|---|---|
-| Rank 0 waits and never finishes loading | Rank 1 is not running, or the machines cannot reach each other on `--master` and the port after it | Start rank 1. Check the address, the interface and the firewall |
+| Rank 0 waits and never finishes loading | Rank 1 is not running, or the machines cannot reach each other on the direct link | Start rank 1. Check the address and the interface. The ranks use several ports from `--master-port` up, so let the firewall pass everything between the two addresses |
+| Rank 1 ends with `cannot load … glue kernels (Timeout)` | Rank 0 did not come within five minutes | Start rank 0 sooner. The kernels are fine |
+| `libnccl.so.2 is required` | NCCL is missing, or `TF_NCCL_LIB` does not point to it | [Setup, step 4](setup.md#4-get-the-engine) |
+| `Unit ernie.service was already loaded` | An earlier start failed | `systemctl --user reset-failed ernie` |
 | A rank ends with a message about differing binaries, settings or checkpoint | The two commands, builds or model folders differ | Use the same command but for `--rank`, copy the binary instead of building twice, compare the files |
 | A message about the rank secret | The key is missing, differs or is readable by others | Copy it again and run `chmod 600` on it |
 | NCCL cannot find a device or connect | Wrong interface or adapter name | Look them up again with `ip -br addr` and `rdma link`, on each machine |
@@ -38,10 +41,10 @@ Find the message, or the closest one. In a `reason`, the words before the first 
 | You see | Cause | Do |
 |---|---|---|
 | `no model server answers` | The server or the tunnel is down | Check `curl http://127.0.0.1:8896/v1/models` on rank 0, then the tunnel |
-| `"tools": false` from `--check` | OpenCode sent its first requests before the memory server was connected. Happens on a new installation | Run the check again. If it stays, run `python -B -m mem.mcp_server < /dev/null`: it should end silently |
+| `"tools": false` from `--check` | OpenCode sent its first requests before the memory server was connected. Happens on a new installation. The check already tries three times | Run it again. If it stays, run `python -B -m mem.mcp_server < /dev/null`: it should end silently |
 | `the server is stopped` | Tensor way only | `python -m mem.apply --site …` |
 | `this machine's memory is newer` | Sentences were added since the last load | Load after the chat |
-| The model writes nothing to memory | It judged that there was no reason, or the tools are missing | Ask it to remember something. Then look at `python -m mem.note list` |
+| The model writes nothing to memory, or only says that it did | It judged that there was no reason, its call was refused, or the tools are missing | Look at `python -m mem.note list`. Ask again in one plain sentence, or write it yourself with `python -m mem.note add` |
 | `Cannot acquire mERNIE writer lock` | Another command is using this memory. **Normal for several minutes while `mem.apply` loads**, even for `--status` | Wait for the load to end. Do not stop it. Only if none is running, look for a stuck Python process |
 | `incomplete last record (missing LF)` | A write was cut off | Copy the folder first. Then look at the last line of the file named |
 | The model uses the wrong name | No sentence gives its name, or the name was added after the last load | Add it as a personality sentence and, for the tensor, load |
