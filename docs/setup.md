@@ -188,7 +188,11 @@ For one question without OpenCode's window, which an agent cannot use, add `run 
 python -m mem.chat --url http://127.0.0.1:8896/v1 run "Hello"
 ```
 
-The model's reasoning, often in English, can appear in front of its answer there.
+The model's reasoning, often in English, can appear in front of its answer there. `run` does not read a pipe, because a script's caller may leave one open and OpenCode would wait for its end. To send piped text along with the question, add `--stdin`:
+
+```
+git diff | python -m mem.chat --url http://127.0.0.1:8896/v1 --stdin run "Review this change"
+```
 
 Start the real chat from the folder you want to work in, with this repository on Python's path. Keep these lines as a script or an alias for the user:
 

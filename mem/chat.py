@@ -4,6 +4,7 @@ python -m mem.chat --url http://127.0.0.1:8896/v1 [OpenCode arguments]   the mem
 python -m mem.chat --site FILE [OpenCode arguments]                      the memory is the tensor the server holds
 
 --check runs one scripted turn on an empty memory of its own, prints what worked as JSON and exits 0 or 1.
+--stdin lets OpenCode's run read a pipe on standard input, which it is otherwise not given.
 """
 import argparse
 from contextlib import contextmanager, nullcontext
@@ -13,6 +14,7 @@ from pathlib import Path
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -130,6 +132,12 @@ def launch(url: str, reinject: bool, arguments: list[str], shell: bool = True, *
         return subprocess.run([opencode(), *arguments, "--standalone"], env=env, **run)
 
 
+def piped() -> bool:
+    """Whether standard input is a pipe. A script's caller may leave one open, and OpenCode's run waits for its end."""
+    mode = os.fstat(0).st_mode if sys.stdin else 0
+    return stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)
+
+
 def check(url: str, reinject: bool) -> dict:
     result = {"tools": False, "recalled": False, "ok": False}
     for _ in range(CHECK_TRIES):
@@ -180,6 +188,7 @@ def main(argv=None) -> int:
     where.add_argument("--url", help="the server's OpenAI-compatible address, up to /v1")
     where.add_argument("--site", help="the site file mem.apply uses (defaults to MERNIE_SITE if set)")
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--stdin", action="store_true")
     args, rest = parser.parse_known_args(argv)
     path = args.site or ("" if args.url else os.environ.get("MERNIE_SITE", ""))
     try:
@@ -195,7 +204,11 @@ def main(argv=None) -> int:
                 print(json.dumps(result, ensure_ascii=False))
                 return int(not result["ok"])
             signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl+C belongs to the chat
-            return launch(url, site is None, rest).returncode
+            run = {}
+            if "run" in rest and not args.stdin and piped():
+                print("mERNIE: standard input is a pipe and is not read. Add --stdin if it holds text for the model.", file=sys.stderr)
+                run["stdin"] = subprocess.DEVNULL
+            return launch(url, site is None, rest, **run).returncode
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
         print(f"mERNIE: {exc}", file=sys.stderr)
         return 1

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 (2026-12-29)
+
+- `python -m mem.chat … run` no longer waits forever when a script leaves its standard input open. A pipe is read only with the new `--stdin`
+
 ## 0.1.0 (2026-12-29)
 
 The first release that can be set up from this repository alone.

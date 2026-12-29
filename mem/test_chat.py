@@ -95,6 +95,29 @@ class ChatTests(unittest.TestCase):
             self.assertEqual(self.run_chat("--url", self.url + "/", "run", "--title", "x", "hello")[0], 7)
         self.assertEqual(run.call_args.args[0], ["opencode", "run", "--title", "x", "hello", "--standalone"])
 
+    def test_an_open_pipe_does_not_hold_a_run(self):
+        def stdin_of(*args, source=None):
+            """What OpenCode gets as standard input when this process has a pipe nobody closes, or the given file."""
+            fd, end = (os.open(source, os.O_RDONLY), None) if source else os.pipe()
+            own = os.dup(0)
+            os.dup2(fd, 0)
+            try:
+                with patch("mem.chat.subprocess.run") as run, patch("mem.chat.opencode", return_value="opencode"), patch("signal.signal"):
+                    run.return_value.returncode = 0
+                    err = self.run_chat("--url", self.url, *args)[2]
+            finally:
+                os.dup2(own, 0)
+                for each in (own, fd, end):
+                    if each is not None:
+                        os.close(each)
+            return run.call_args.args[0][1:-1], run.call_args.kwargs.get("stdin"), "--stdin" in err
+
+        self.assertEqual(stdin_of("run", "hello"), (["run", "hello"], chat.subprocess.DEVNULL, True))
+        self.assertEqual(stdin_of("--stdin", "run", "hello"), (["run", "hello"], None, False))
+        self.assertEqual(stdin_of("run", "hello", source=__file__), (["run", "hello"], None, False))
+        self.assertEqual(stdin_of("run", "hello", source=os.devnull), (["run", "hello"], None, False))
+        self.assertEqual(stdin_of("acp"), (["acp"], None, False))  # a protocol over standard input
+
     def test_two_chats_may_open_at_once(self):
         busy = [RuntimeError("reload lock is busy"), RuntimeError("status mismatch: only one live rank")]
         site = SimpleNamespace(ready=None)
