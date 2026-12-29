@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0
+## 0.1.0 (2026-12-29)
 
 The first release that can be set up from this repository alone.
 
