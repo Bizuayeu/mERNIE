@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from .domain import Glossary, compose_memory, current_lines, decode, memory_version
+from .dump import MAX_ROWS
 from .engine import EngineV0
 from .file_store import WAIT, FileStore, memory_home, no_conversations
 from .site import Site
@@ -49,6 +50,9 @@ def main(argv=None):
                     prompts, rows = [], 0
                     if text:
                         tokens = EngineV0(site, host).encode(text + "\n")
+                        rows = len(site.frame) + len(tokens)
+                        if rows > MAX_ROWS:
+                            raise ValueError(f"Memory needs {rows} prefill rows, limit is {MAX_ROWS}")
                         prompts, rows = prepare_prompts(site.frame, tokens, site.paddings)
                     result = dict(state="dry", local=local, rows=rows, prompts=len(prompts))
                 else:
@@ -56,6 +60,9 @@ def main(argv=None):
                         result = status_report(host.status(), local, site)
             else:
                 # The log tells what this home applied last, not what the hosts serve now.
+                lines = current_lines(store.rows("notes"), store.rows("decisions"))
+                if not compose_memory(lines, Glossary(store.rows("words"))):
+                    raise ValueError("the memory is empty, so there is nothing to load. A running server keeps its memory until --stop")
                 applied, again = store.rows("applied"), False
                 if applied:
                     with host.lock():

@@ -34,7 +34,7 @@ Give the model its name as a personality sentence, such as `名は青葉`. Witho
 
 ## In a chat
 
-[`python -m mem.chat`](setup.md#6-text-attach-the-memory) configures OpenCode with the tools and the startup instructions. For another client, run `python -B -m mem.mcp_server` from this repository's folder as an MCP server over stdio and load [mem/prompt.md](../mem/prompt.md) as instructions. The server needs only Python's standard library.
+[`python -m mem.chat`](setup.md#6-text-attach-the-memory) configures OpenCode with the tools and the startup instructions. For that chat it refuses the shell commands `rm`, `git push` and `ssh`, and it does not load your `CLAUDE.md` files. For another client, run `python -B -m mem.mcp_server` from this repository's folder as an MCP server over stdio and load [mem/prompt.md](../mem/prompt.md) as instructions. For a memory as text, also load `reinject.md` from the memory folder: without it, the sentences never reach the model. The server needs only Python's standard library.
 
 The server itself calls the tools `write` and `recall`. OpenCode puts the server's key `mem` in front, so the prompt and the examples say `mem_write` and `mem_recall`. Another client may use another prefix.
 

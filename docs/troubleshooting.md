@@ -30,6 +30,9 @@ Find the message, or the closest one. In a `reason`, the words before the first 
 | `another program uses rank N's GPU`, `another engine runs` | Often the plain server from [setup, step 5](setup.md#5-serve-ernie-without-a-memory) | Stop it, if it is yours |
 | `Close the mERNIE conversation first` | A chat with this memory is open | Close it. Look for a forgotten OpenCode window |
 | `Memory needs N prefill rows` | Too many sentences | Drop some |
+| `the memory is empty` | Every sentence was dropped, or `MERNIE_HOME` names another folder | Add a sentence, or check the folder that `python -m mem.note list` prints as `home` |
+| `immutable file differs` | The same sentences gave other rows than before, for example after a change of weights or engine | `--stop`, delete `<version>.mem` in `state` on both machines, load again |
+| `the host ran low on memory` | Less than 8 GiB was free, and the controller stopped the engine before the kernel would | End other work on that machine. Do not build software there while it serves |
 | `did not start`, `exited during startup` | The engine's last lines follow in the message | Fix what they say. Does the command of step 5 still work? |
 | `would stop the server at logout` | systemd ends a user's programs when the last login closes | Run `loginctl enable-linger` on that machine |
 | `left a fast path` | The engine reported something as disabled or fell back to a slower path. The line follows | Usually a link setting in `env` |

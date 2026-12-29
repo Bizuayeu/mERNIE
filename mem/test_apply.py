@@ -64,6 +64,21 @@ class TestClient(unittest.TestCase):
             self.assertIn("2048", result.reason)
         self.assertFalse(host.calls)
 
+    def test_an_empty_memory_is_refused_by_name(self):
+        with patch.dict(os.environ, {"MERNIE_HOME": str(self.home)}), patch("mem.apply.SshHost") as host, \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main(["--site", str(self.config)]), 1)
+            self.assertIn("the memory is empty", output.getvalue())
+            host.return_value.lock.assert_not_called()
+
+    def test_the_dry_run_names_a_memory_that_is_too_long(self):
+        with FileStore(self.home) as store:
+            write(store, "性格", "文")
+        with patch.dict(os.environ, {"MERNIE_HOME": str(self.home)}), redirect_stdout(io.StringIO()) as output, \
+             patch("mem.engine.load_tokenizer", return_value=lambda text: [55] * 2047):
+            self.assertEqual(main(["--dry-run", "--site", str(self.config)]), 1)
+            self.assertIn("Memory needs 2049 prefill rows", output.getvalue())
+
     def test_missing_or_blank_site_never_opens_a_host(self):
         for value in (None, "", "  "):
             with self.subTest(value=value), patch.dict(os.environ, {"MERNIE_HOME": str(self.home)}), \

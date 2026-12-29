@@ -51,6 +51,8 @@ The startup prompt and the layer names are Japanese. The sentences you store can
 
 This is an experiment. We use it every day on our own machines. We evaluated the memory and the tools internally, and the results stay private. `main` holds releases, listed in the [changelog](CHANGELOG.md). Development takes place on `dev`.
 
+Until 1.0, commands and settings may change between releases. The sentences in your memory folder will carry over.
+
 A tensor memory is shared by every chat on its server, holds up to 2,048 rows and changes only when it is loaded again. [What it cannot do](docs/how-it-works.md#what-it-cannot-do) has the rest.
 
 ## License and credits

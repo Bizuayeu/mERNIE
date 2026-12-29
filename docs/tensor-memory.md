@@ -44,7 +44,7 @@ Old memories can come in the same way: turn a persona document or a list of habi
 | `stale` | The server holds another version. Load to update it |
 | `stopped` | The server is not running |
 | `applied` | Loaded and checked just now |
-| `unchanged` | Nothing to do: the server already holds it, or the memory is empty |
+| `unchanged` | Nothing to do: the server already holds this memory. **Changes to the site file do not count**: after one, `--stop` first, then load |
 | `error` | See `reason` and [Troubleshooting](troubleshooting.md) |
 
 ## What loading does
@@ -69,9 +69,11 @@ If something fails after the server has stopped, the command starts the previous
 
 All of these can reveal the memory's content, and the folders are readable by their owner only. The files in `state` accumulate. With the server stopped, everything there except `rank.key` can be deleted. The next load makes what it needs.
 
-## Go back to an earlier memory
+## Go back
 
-Drop or add sentences until `python -m mem.note list` shows the memory you want, then load it. The version is the digest of the text, so the same sentences give the same version.
+Drop the sentences you no longer want and load again. Two limits apply. A glossary word cannot be dropped, only renamed. A sentence that you drop and add again moves to the end of its layer, so the memory works the same but counts as another version.
+
+An empty memory cannot be loaded. To serve without one, stop the server and start it as in [setup, step 5](setup.md#5-serve-ernie-without-a-memory).
 
 ## By hand
 
@@ -87,6 +89,6 @@ Drop or add sentences until `python -m mem.note list` shows the memory you want,
 | `TF_ERNIE55_MEMORY_LAYERS=7,14,21,28,35,42` | The layers that read the memory |
 | `TF_ERNIE55_MEMORY_OFFSET=<rows>` | How far before the conversation the memory stands. By default its own length |
 
-In the site file, `"ready": {"alpha": 1, "merge": "share"}` changes the weight and the merging for `mem.apply`.
+In the site file, `"ready": {"alpha": 1, "merge": "share"}` sets the weight and the merging for `mem.apply`. If a server is running, stop it with `--stop` before you load with the new values.
 
 A memory file starts with `MERNIEM1` and four 32-bit numbers: rows, layers, bytes per row and tokens. Then come the layer numbers, four SHA-256 digests (model configuration, weight index, checkpoint, engine), the tokens and the rows, layer by layer. All numbers are little-endian. The engine refuses a file whose configuration or index differs from the model it serves.
