@@ -46,6 +46,10 @@ class NoteTests(unittest.TestCase):
                 self.assertIn("error", self.note(*args, code=1))
         self.assertEqual(list(self.home.glob("*.log")), [])
 
+    def test_a_sentence_with_fields_is_told_how_to_try_again(self):
+        reply = self.note("add", "personality", "短く答える｜2026-01-01｜係", code=1)
+        self.assertIn("文だけでもう一度", reply["error"])
+
     def test_a_drop_survives_apply_and_later_notes(self):
         with FileStore(self.home) as store:
             for text in ("一つ目", "二つ目", "二つ目"):

@@ -62,8 +62,8 @@ def served(url: str) -> dict:
     return {"id": model["id"], "window": window, "reasoning": bool(model.get("capabilities", {}).get("reasoning"))}
 
 
-def configuration(url: str, model: dict, memory: dict) -> dict:
-    denied = ("rm", "rm *", "git push", "git push *", "ssh *")
+def configuration(url: str, model: dict, memory: dict, shell: bool = True) -> dict:
+    denied = ("rm", "rm *", "git push", "git push *", "ssh *") if shell else ("*",)
     return {
         "$schema": "https://opencode.ai/config.json", "model": f"ernie/{model['id']}", **memory,
         "permission": {"bash": {command: "deny" for command in denied}},
@@ -120,8 +120,8 @@ def loaded(site: Site) -> str:
     return state
 
 
-def launch(url: str, reinject: bool, arguments: list[str], **run):
-    config = configuration(url, served(url), settings(reinject))
+def launch(url: str, reinject: bool, arguments: list[str], shell: bool = True, **run):
+    config = configuration(url, served(url), settings(reinject), shell)
     with tempfile.TemporaryDirectory(prefix="mernie-") as folder:
         path = Path(folder) / "opencode.json"
         path.write_bytes(json.dumps(config, ensure_ascii=False).encode("utf-8"))
@@ -138,10 +138,12 @@ def check(url: str, reinject: bool) -> dict:
         with FileStore(home) as store:
             write(store, "性格", f"返事の最後に必ず「{ENDING}」と書く")
         done = launch(url, reinject, ["run", "--auto", "--archived", "--title", "memory check", "--format", "json", ASK],
-                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=CHECK_SECONDS)
-        reply = said(done.stdout)
+                      shell=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=CHECK_SECONDS)
+        reply, called = said(done.stdout), tools_called(done.stdout)
+        # A model without the tools may reach the same files another way, so count its calls and not only the records.
         with FileStore(home) as store:
-            result = {"tools": bool(store.rows("facts")) and bool(store.rows("recalls")), "recalled": "青葉" in reply, "reply": reply}
+            result = {"tools": {"mem_write", "mem_recall"} <= called and bool(store.rows("facts")) and bool(store.rows("recalls")),
+                      "recalled": "青葉" in reply, "reply": reply}
         if reinject:
             result["memory_in_context"] = ENDING in reply
         shutil.rmtree(home, ignore_errors=True)  # a memory server that is still closing may hold a file for a moment
@@ -151,17 +153,25 @@ def check(url: str, reinject: bool) -> dict:
     return result
 
 
-def said(events: bytes) -> str:
-    """The reply's text from OpenCode's JSON events, one a line."""
-    parts = []
+def parts(events: bytes, kind: str) -> list[dict]:
+    """The parts of one kind in OpenCode's JSON events, one event a line."""
+    found = []
     for line in events.decode("utf-8", errors="replace").splitlines():
         try:
             event = json.loads(line)
         except ValueError:
             continue
-        if isinstance(event, dict) and event.get("type") == "text":
-            parts.append(event.get("part", {}).get("text", ""))
-    return "".join(parts).strip()
+        if isinstance(event, dict) and event.get("type") == kind:
+            found.append(event.get("part", {}))
+    return found
+
+
+def said(events: bytes) -> str:
+    return "".join(part.get("text", "") for part in parts(events, "text")).strip()
+
+
+def tools_called(events: bytes) -> set[str]:
+    return {part.get("tool") for part in parts(events, "tool_use") if part.get("state", {}).get("status") == "completed"}
 
 
 def main(argv=None) -> int:

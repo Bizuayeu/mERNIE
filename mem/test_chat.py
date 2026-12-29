@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from mem import chat
 from mem.file_store import FileStore
-from mem.usecase import write
+from mem.usecase import recall, write
 
 
 class Model(BaseHTTPRequestHandler):
@@ -103,6 +103,24 @@ class ChatTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "mismatch"):
                 chat.loaded(site)
         self.assertEqual(sleep.call_count, 1)
+
+    def test_records_without_tool_calls_do_not_pass(self):
+        event = {"type": "tool_use", "part": {"tool": "mem_write", "state": {"status": "completed"}}}
+        failed = {"type": "tool_use", "part": {"tool": "mem_recall", "state": {"status": "error"}}}
+        events = b"\n".join(json.dumps(e).encode() for e in (event, failed, {"type": "text", "part": {"text": "青葉"}}))
+        self.assertEqual(chat.tools_called(events), {"mem_write"})
+
+        def shell_instead(url, reinject, arguments, **run):
+            self.assertFalse(run["shell"])
+            with FileStore(Path(os.environ["MERNIE_HOME"])) as store:
+                write(store, "事実", chat.FACT)
+                recall(store, "合図")
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"type": "text", "part": {"text": "青葉の庭 " + chat.ENDING}}).encode())
+
+        with patch("mem.chat.launch", shell_instead):
+            result = chat.check(self.url, True)
+        self.assertEqual((result["tools"], result["recalled"], result["ok"]), (False, True, False))
+        self.assertEqual(chat.configuration("u", chat.served(self.url), {}, shell=False)["permission"], {"bash": {"*": "deny"}})
 
     def test_check_runs_the_tools_through_opencode(self):
         try:

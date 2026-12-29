@@ -222,6 +222,8 @@ def write(store: Store, kind: str, body: str, *, at: str | None = None,
     if not isinstance(body, str):
         raise ValueError("memory body must be text")
     if kind in ("性格", "思考方式"):
+        if SEP in body:
+            raise ValueError(f"記録していません。{kind}は一文だけ。{SEP}・日付・書いた人を付けず、文だけでもう一度呼んでください。")
         line = Line(kind, field(body))
         if kind == "思考方式" and line.condition and similarity is not None and threshold is not None:
             lines = _resolve(store, similarity, threshold)
