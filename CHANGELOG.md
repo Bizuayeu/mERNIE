@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 (2026-12-31)
+
+- [A backlog](docs/more-machines.md) of what has to change before ERNIE and mERNIE can run on three or four machines. Nothing in the code changed
+
 ## 0.1.1 (2026-12-29)
 
 - `python -m mem.chat … run` no longer waits forever when a script leaves its standard input open. A pipe is read only with the new `--stdin`

@@ -17,6 +17,7 @@
 | Make, load and undo a tensor memory | [Tensor memory](docs/tensor-memory.md) |
 | Write, look up and correct memories | [Memory tools](docs/memory-tools.md) |
 | Fix a problem | [Troubleshooting](docs/troubleshooting.md) |
+| Help it run on three or four machines, which it cannot do yet | [Backlog](docs/more-machines.md) |
 
 To let an agent do it, give it this repository and say: *Set up mERNIE for me. Follow docs/setup.md.* It will ask which machines to use. It should not need to read the source.
 

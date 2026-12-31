@@ -19,6 +19,7 @@
 | テンソル記憶を作る・載せる・戻す | [Tensor memory](docs/tensor-memory.md) |
 | 記憶を書く・引く・直す | [Memory tools](docs/memory-tools.md) |
 | 困った時 | [Troubleshooting](docs/troubleshooting.md) |
+| 3 台・4 台で動かすために足りない物（まだ動きません） | [Backlog](docs/more-machines.md) |
 
 LLM に頼む時は、このリポジトリを渡して「mERNIE をセットアップして。docs/setup.md のとおりに進めて」と言ってください。使う機械などを聞かれます。ソースを読ませる必要はありません。
 
